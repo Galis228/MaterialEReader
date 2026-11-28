@@ -85,7 +85,7 @@ fun Avatar(name: String, color: Color, size: Int = 32, modifier: Modifier = Modi
 @Composable
 fun ToolScaffold(title: String, sub: String, sharedKey: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxSize().sharedTool(sharedKey), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
             TopAppBar(
                 title = { Column { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis); if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },
@@ -164,4 +164,20 @@ fun IntelProgressBar(bookId: String) {
         Text("  ${pr.done}/${pr.total}", style = MaterialTheme.typography.labelMedium)
         TextButton(onClick = { repo.cancel(bookId) }) { Text("Стоп") }
     }
+}
+
+/**
+ * The "as of" part index for a tool: starts at where the AI has read to, and keeps following it
+ * as the AI reads on — unless the reader moved it back on purpose.
+ */
+@Composable
+fun rememberMoment(bookId: String, intel: Intel): MutableIntState {
+    val last = intel.units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)
+    val st = androidx.compose.runtime.saveable.rememberSaveable(bookId) { mutableIntStateOf(last) }
+    var prev by remember(bookId) { mutableIntStateOf(last) }
+    LaunchedEffect(last) {
+        if (st.intValue == prev || st.intValue > last) st.intValue = last
+        prev = last
+    }
+    return st
 }

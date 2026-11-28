@@ -85,7 +85,9 @@ object ApiEngine {
             ApiProvider.CLAUDE -> Triple(
                 "$base/messages",
                 mapOf("x-api-key" to cfg.key.trim(), "anthropic-version" to "2023-06-01"),
-                JSONObject().put("model", cfg.model.trim()).put("system", system).put("max_tokens", maxOut).put("stream", true)
+                JSONObject().put("model", cfg.model.trim()).put("system", JSONArray().put(JSONObject().put("type", "text").put("text", system)
+                    // the same instructions open every request: let the provider cache them (cheaper and faster)
+                    .put("cache_control", JSONObject().put("type", "ephemeral")))).put("max_tokens", maxOut).put("stream", true)
                     .put("temperature", temperature.toDouble())
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user))),
             )

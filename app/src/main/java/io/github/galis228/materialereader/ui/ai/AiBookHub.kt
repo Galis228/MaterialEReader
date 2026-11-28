@@ -129,7 +129,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
     }
 
     Surface(Modifier.fillMaxSize().sharedTool("aibook-$bookId"), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
             TopAppBar(
                 title = { Text(entry?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },

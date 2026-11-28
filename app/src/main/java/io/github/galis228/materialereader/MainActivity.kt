@@ -90,19 +90,18 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
-                ) { pad ->
+                ) { _ ->
                 androidx.compose.animation.SharedTransitionLayout {
                 CompositionLocalProvider(io.github.galis228.materialereader.ui.ai.LocalShared provides this) {
                 NavHost(
                     nav, startDestination = "library",
-                    modifier = androidx.compose.ui.Modifier.padding(bottom = if (onTab) pad.calculateBottomPadding() else 0.dp).consumeWindowInsets(if (onTab) pad else androidx.compose.foundation.layout.PaddingValues(0.dp)),
                     // between tabs: fade through; deeper screens: Material 3 shared axis
                     enterTransition = { if (isTabSwitch()) fadeThroughIn() else androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, 60)) },
                     exitTransition = { if (isTabSwitch()) fadeThroughOut() else androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320)) { -it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
                     popEnterTransition = { if (isTabSwitch()) fadeThroughIn() else androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { -it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, 60)) },
                     popExitTransition = { if (isTabSwitch()) fadeThroughOut() else androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320)) { it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
                 ) {
-                    composable("library") {
+                    composable("library") { TabPage {
                         LibraryScreen(
                             onOpen = { id -> nav.navigate("reader/$id") },
                             onCatalog = { nav.navigate("catalog") },
@@ -114,16 +113,16 @@ class MainActivity : ComponentActivity() {
                             onFindBook = { q -> nav.navigate("catalog?q=" + Uri.encode(q)) },
                             onAiBook = { id -> nav.navigate("ai/$id") },
                         )
-                    }
+                    } }
                     composable("ai") {
                         Anim {
-                            CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) {
+                            TabPage {
                                 io.github.galis228.materialereader.ui.AiTabScreen(onBook = { nav.navigate("ai/$it") }, onModels = { nav.navigate("models") },
                                     onOpenAt = { id, b -> nav.navigate("reader/$id?b=$b&c=0") })
                             }
                         }
                     }
-                    composable("stats") { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) { io.github.galis228.materialereader.ui.StatsScreen(onBack = { nav.popBackStack() }) } }
+                    composable("stats") { TabPage { io.github.galis228.materialereader.ui.StatsScreen(onBack = { nav.popBackStack() }) } }
                     composable("ai/{id}") { e ->
                         val id = e.arguments?.getString("id").orEmpty()
                         Anim {
@@ -187,8 +186,8 @@ class MainActivity : ComponentActivity() {
                     composable("catalog?q={q}", arguments = listOf(androidx.navigation.navArgument("q") { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null })) { e ->
                         CatalogScreen(onBack = { nav.popBackStack() }, onOpenBook = { id -> nav.navigate("reader/$id") }, initialQuery = e.arguments?.getString("q"))
                     }
-                    composable("settings") { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) { AppSettingsScreen(onBack = { nav.popBackStack() }) } }
-                    composable("words") { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) { io.github.galis228.materialereader.ui.WordsScreen(onBack = { nav.popBackStack() }) } }
+                    composable("settings") { TabPage { AppSettingsScreen(onBack = { nav.popBackStack() }) } }
+                    composable("words") { TabPage { io.github.galis228.materialereader.ui.WordsScreen(onBack = { nav.popBackStack() }) } }
                 }
                 }
                 }

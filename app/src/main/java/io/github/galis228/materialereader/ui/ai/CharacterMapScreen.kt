@@ -70,8 +70,7 @@ fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpe
         val intel = bc.intel
         if (intel.people.isEmpty()) { IntelEmpty(bookId, "Карта появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         IntelProgressBar(bookId)
-        val last = intel.units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)
-        var t by rememberSaveable(bookId) { mutableIntStateOf(last) }
+        var t by rememberMoment(bookId, intel)
         var center by rememberSaveable(bookId) { mutableStateOf(focus?.let { intel.person(it)?.name } ?: intel.people.values.maxByOrNull { it.mentions }!!.name) }
         LaunchedEffect(focus) { focus?.let { f -> intel.person(f)?.let { center = it.name; tab = 0 } } }
         PrimaryTabRow(selectedTabIndex = tab) {

@@ -1,6 +1,12 @@
 package io.github.galis228.materialereader
 
 import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -88,3 +94,12 @@ fun fadeThroughOut(): ExitTransition = fadeOut(tween(90))
 /** Lets screens inside take part in shared-element (container transform) transitions. */
 @Composable
 fun AnimatedContentScope.Anim(content: @Composable () -> Unit) = CompositionLocalProvider(LocalNavAnim provides this, content = content)
+
+/** A tab's screen: leaves room for the bottom bar, which already covers the gesture area, and hides back arrows. */
+@Composable
+fun TabPage(content: @Composable () -> Unit) {
+    val nav = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    androidx.compose.foundation.layout.Box(
+        androidx.compose.ui.Modifier.fillMaxSize().padding(bottom = 80.dp + nav).consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars),
+    ) { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true, content = content) }
+}

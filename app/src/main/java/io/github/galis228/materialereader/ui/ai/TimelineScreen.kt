@@ -84,7 +84,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
         if (intel.events.isEmpty()) { IntelEmpty(bookId, "Хронология появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         IntelProgressBar(bookId)
         val last = intel.units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)
-        var t by rememberSaveable(bookId) { mutableIntStateOf(last) }
+        var t by rememberMoment(bookId, intel)
         if (searching) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Когда Андрей был ранен…") },
             singleLine = true, shape = RoundedCornerShape(28.dp), trailingIcon = { IconButton(onClick = { search = ""; searching = false }) { Icon(Icons.Rounded.Close, "Закрыть") } })
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {

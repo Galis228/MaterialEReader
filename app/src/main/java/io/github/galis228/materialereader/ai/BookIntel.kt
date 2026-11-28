@@ -137,7 +137,9 @@ data class IntelProgress(val running: Boolean, val done: Int, val total: Int, va
 /** Builds and keeps [Intel] for books. */
 class IntelRepo private constructor(private val ctx: Context) {
     private val dir = File(ctx.filesDir, "intel").apply { mkdirs() }
-    private val cache = HashMap<String, Intel>()
+    /** Loaded books, the most recently used last; only a few are kept in memory. */
+    private val cache = java.util.Collections.synchronizedMap(LinkedHashMap<String, Intel>(8, .75f, true))
+    private val fileLock = Mutex()
     private val lock = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = HashMap<String, Job>()
@@ -155,7 +157,14 @@ class IntelRepo private constructor(private val ctx: Context) {
     suspend fun get(id: String): Intel = lock.withLock {
         cache[id] ?: withContext(Dispatchers.IO) {
             runCatching { Intel.fromJson(id, JSONObject(file(id).readText())) }.getOrElse { Intel(id) }
-        }.also { cache[id] = it }
+        }.also {
+            cache[id] = it
+            // keep memory small: drop the least recently used books that aren't being read right now
+            synchronized(cache) {
+                val extra = cache.size - 4
+                if (extra > 0) cache.keys.filter { k -> k != id && jobs[k]?.isActive != true }.take(extra).forEach { k -> cache.remove(k) }
+            }
+        }
     }
 
     /**
@@ -175,8 +184,11 @@ class IntelRepo private constructor(private val ctx: Context) {
     suspend fun save(i: Intel) = withContext(Dispatchers.IO) {
         i.updatedAt = System.currentTimeMillis()
         val text = lock.withLock { i.toJson().toString() }
-        val tmp = File(dir, "${i.bookId}.tmp")
-        tmp.writeText(text); tmp.renameTo(file(i.bookId))
+        fileLock.withLock {
+            val tmp = File(dir, "${i.bookId}.tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(file(i.bookId))) { file(i.bookId).delete(); tmp.renameTo(file(i.bookId)) }
+        }
         _version.value++
     }
 
@@ -275,7 +287,7 @@ class IntelRepo private constructor(private val ctx: Context) {
                     val byModel = parts.groupBy { ai.effectiveModel(it.task).id }
                     for ((_, group) in byModel) {
                         val t0 = group.first().task
-                        val reply = ai.completeFor(t0, SYSTEM, prompt(intel, u, text.take(ai.budgetFor(t0)), group.toSet()), maxOut = 1800)
+                        val reply = ai.completeFor(t0, system(group.toSet()), prompt(intel, u, text.take(ai.budgetFor(t0)), group.toSet()), maxOut = 1800)
                         val json = parseJson(reply) ?: continue
                         lock.withLock { merge(intel, u.index, json, text, group.toSet()) }
                     }
@@ -308,19 +320,27 @@ class IntelRepo private constructor(private val ctx: Context) {
     }
 
     // ---- prompting ----
-    private fun prompt(i: Intel, u: IUnit, text: String, parts: Set<IntelPart>): String = buildString {
-        val known = i.people.values.sortedByDescending { it.mentions }.take(50)
-        if (known.isNotEmpty()) append("Уже известные персонажи (пиши имена ровно так): ").append(known.joinToString("; ") { it.name + if (it.aliases.isEmpty()) "" else " (" + it.aliases.take(3).joinToString(", ") + ")" }).append("\n")
-        if (IntelPart.ENTRIES in parts && i.entries.isNotEmpty()) append("Уже в справочнике: ").append(i.entries.keys.take(60).joinToString("; ")).append("\n")
-        if (IntelPart.THEMES in parts && i.themes.isNotEmpty()) append("Известные темы и образы: ").append(i.themes.keys.joinToString("; ")).append("\n")
-        if (IntelPart.PLACES in parts && i.places.isNotEmpty()) append("Известные места: ").append(i.places.keys.take(40).joinToString("; ")).append("\n")
-        append("\nЧасть: «").append(u.title).append("»\nТЕКСТ:\n").append(text).append("\n\nВерни один JSON-объект только с этими ключами:\n")
+    /**
+     * The request for one part. Ordered for the provider's prompt cache: what never changes (the schema) first,
+     * then what only grows (known names, in order of appearance), and the new text last.
+     */
+    private fun system(parts: Set<IntelPart>): String = buildString {
+        append(SYSTEM).append("\n\nВерни один JSON-объект только с этими ключами:\n")
         if (IntelPart.PEOPLE in parts) append(SCHEMA_PEOPLE)
         if (IntelPart.EVENTS in parts) append(SCHEMA_EVENTS)
         if (IntelPart.PLACES in parts) append(SCHEMA_PLACES)
         if (IntelPart.ENTRIES in parts) append(SCHEMA_ENTRIES)
         if (IntelPart.THEMES in parts) append(SCHEMA_THEMES)
         if (IntelPart.RECAP in parts) append(SCHEMA_RECAP)
+    }
+
+    private fun prompt(i: Intel, u: IUnit, text: String, parts: Set<IntelPart>): String = buildString {
+        val known = i.people.values.sortedByDescending { it.mentions }.take(50).sortedWith(compareBy({ it.first }, { it.name }))
+        if (known.isNotEmpty()) append("Уже известные персонажи (пиши имена ровно так): ").append(known.joinToString("; ") { it.name + if (it.aliases.isEmpty()) "" else " (" + it.aliases.take(3).joinToString(", ") + ")" }).append("\n")
+        if (IntelPart.ENTRIES in parts && i.entries.isNotEmpty()) append("Уже в справочнике: ").append(i.entries.keys.take(60).joinToString("; ")).append("\n")
+        if (IntelPart.THEMES in parts && i.themes.isNotEmpty()) append("Известные темы и образы: ").append(i.themes.keys.joinToString("; ")).append("\n")
+        if (IntelPart.PLACES in parts && i.places.isNotEmpty()) append("Известные места: ").append(i.places.keys.take(40).joinToString("; ")).append("\n")
+        append("\nЧасть: «").append(u.title).append("»\nТЕКСТ:\n").append(text).append("\n\nОтветь JSON-объектом по схеме.")
     }
 
     private fun parseJson(s: String): JSONObject? {
