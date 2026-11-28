@@ -222,8 +222,13 @@ class SettingsRepo(private val ctx: Context) {
         val before = androidx.datastore.preferences.core.mutablePreferencesOf().apply { write(base) }.asMap()
         val after = androidx.datastore.preferences.core.mutablePreferencesOf().apply { write(s) }.asMap()
         val changed = after.filter { (k, v) -> before[k] != v }
-        if (changed.isEmpty()) return
-        ctx.store.edit { p -> changed.forEach { (k, v) -> @Suppress("UNCHECKED_CAST") p[k as Preferences.Key<Any>] = v } }
+        val removed = before.keys - after.keys
+        if (changed.isEmpty() && removed.isEmpty()) return
+        ctx.store.edit { p ->
+            @Suppress("UNCHECKED_CAST")
+            changed.forEach { (k, v) -> p[k as Preferences.Key<Any>] = v }
+            removed.forEach { p.remove(it) }
+        }
     }
 
     private fun androidx.datastore.preferences.core.MutablePreferences.write(s: ReaderSettings) {

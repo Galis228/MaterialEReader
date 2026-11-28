@@ -8,7 +8,12 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +60,7 @@ class MainActivity : ComponentActivity() {
                 var update by remember { mutableStateOf<Release?>(null) }
 
                 LaunchedEffect(Unit) {
+                    library.dropJournal(this@MainActivity)
                     if (library.folders.isNotEmpty()) library.scan()
                     update = Updater.autoCheck(this@MainActivity)
                 }
@@ -68,27 +74,94 @@ class MainActivity : ComponentActivity() {
                     incoming = null
                     library.import(uri).onSuccess { nav.navigate("reader/${it.id}") }
                 }
+                val back by nav.currentBackStackEntryAsState()
+                val route = back?.destination?.route
+                val simple = io.github.galis228.materialereader.ui.rememberSimpleMode()
+                val tabs = remember(simple) { if (simple) MainTab.entries.filter { it.simple } else MainTab.entries }
+                val onTab = tabs.any { it.route == route }
+                fun go(r: String) = nav.navigate(r) { popUpTo("library") { saveState = true }; launchSingleTop = true; restoreState = true }
+                fun tool(id: String, t: String, f: String? = null) = nav.navigate("aitool/$id/$t" + (f?.let { "?f=" + Uri.encode(it) } ?: ""))
+                androidx.compose.material3.Scaffold(
+                    bottomBar = {
+                        androidx.compose.animation.AnimatedVisibility(onTab,
+                            enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+                            exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()) {
+                            MainNavBar(tabs, route) { go(it.route) }
+                        }
+                    },
+                    contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+                ) { pad ->
+                androidx.compose.animation.SharedTransitionLayout {
+                CompositionLocalProvider(io.github.galis228.materialereader.ui.ai.LocalShared provides this) {
                 NavHost(
                     nav, startDestination = "library",
-                    // Material 3 shared-axis motion between screens
-                    enterTransition = { androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, 60)) },
-                    exitTransition = { androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320)) { -it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
-                    popEnterTransition = { androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { -it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, 60)) },
-                    popExitTransition = { androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320)) { it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
+                    modifier = androidx.compose.ui.Modifier.padding(bottom = if (onTab) pad.calculateBottomPadding() else 0.dp).consumeWindowInsets(if (onTab) pad else androidx.compose.foundation.layout.PaddingValues(0.dp)),
+                    // between tabs: fade through; deeper screens: Material 3 shared axis
+                    enterTransition = { if (isTabSwitch()) fadeThroughIn() else androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, 60)) },
+                    exitTransition = { if (isTabSwitch()) fadeThroughOut() else androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320)) { -it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
+                    popEnterTransition = { if (isTabSwitch()) fadeThroughIn() else androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { -it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, 60)) },
+                    popExitTransition = { if (isTabSwitch()) fadeThroughOut() else androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(320)) { it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
                 ) {
                     composable("library") {
                         LibraryScreen(
                             onOpen = { id -> nav.navigate("reader/$id") },
                             onCatalog = { nav.navigate("catalog") },
-                            onWords = { nav.navigate("words") },
-                            onSettings = { nav.navigate("settings") },
-                            onStats = { nav.navigate("stats") },
-                            onAiNotes = { nav.navigate("ainotes") },
+                            onWords = { go("words") },
+                            onSettings = { go("settings") },
+                            onStats = { go("stats") },
+                            onAiNotes = { go("ai") },
                             onSearch = { nav.navigate("search") },
+                            onFindBook = { q -> nav.navigate("catalog?q=" + Uri.encode(q)) },
+                            onAiBook = { id -> nav.navigate("ai/$id") },
                         )
                     }
-                    composable("ainotes") { io.github.galis228.materialereader.ui.AiNotesScreen(onBack = { nav.popBackStack() }, onOpenAt = { id, b -> nav.navigate("reader/$id?b=$b&c=0") }) }
-                    composable("stats") { io.github.galis228.materialereader.ui.StatsScreen(onBack = { nav.popBackStack() }) }
+                    composable("ai") {
+                        Anim {
+                            CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) {
+                                io.github.galis228.materialereader.ui.AiTabScreen(onBook = { nav.navigate("ai/$it") }, onModels = { nav.navigate("models") },
+                                    onOpenAt = { id, b -> nav.navigate("reader/$id?b=$b&c=0") })
+                            }
+                        }
+                    }
+                    composable("stats") { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) { io.github.galis228.materialereader.ui.StatsScreen(onBack = { nav.popBackStack() }) } }
+                    composable("ai/{id}") { e ->
+                        val id = e.arguments?.getString("id").orEmpty()
+                        Anim {
+                            io.github.galis228.materialereader.ui.ai.AiBookHub(id, onBack = { nav.popBackStack() }, onOpenTool = { t, f -> tool(id, t, f) },
+                                onOpenAt = { b -> nav.navigate("reader/$id?b=$b&c=0") }, onModels = { nav.navigate("models") })
+                        }
+                    }
+                    composable("aitool/{id}/{tool}?f={f}&a={a}&z={z}", arguments = listOf(
+                        androidx.navigation.navArgument("f") { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null },
+                        androidx.navigation.navArgument("a") { type = androidx.navigation.NavType.IntType; defaultValue = -1 },
+                        androidx.navigation.navArgument("z") { type = androidx.navigation.NavType.IntType; defaultValue = -1 },
+                    )) { e ->
+                        val id = e.arguments?.getString("id").orEmpty()
+                        val f = e.arguments?.getString("f")
+                        val back = { nav.popBackStack(); Unit }
+                        val at: (Int) -> Unit = { b -> nav.navigate("reader/$id?b=$b&c=0") }
+                        val open: (String, String?) -> Unit = { t, x -> tool(id, t, x) }
+                        Anim {
+                            when (e.arguments?.getString("tool")) {
+                                "map" -> io.github.galis228.materialereader.ui.ai.CharacterMapScreen(id, f, back, at, open)
+                                "time" -> io.github.galis228.materialereader.ui.ai.TimelineScreen(id, f, back, at, open)
+                                "recap" -> io.github.galis228.materialereader.ui.ai.RecapScreen(id, back, at, open)
+                                "ref" -> io.github.galis228.materialereader.ui.ai.ReferenceScreen(id, f, back, at, open)
+                                "places" -> io.github.galis228.materialereader.ui.ai.PlacesScreen(id, f, back, at, open)
+                                "themes" -> io.github.galis228.materialereader.ui.ai.ThemesScreen(id, back, at, open)
+                                "plot" -> io.github.galis228.materialereader.ui.ai.PlotScreen(id, back)
+                                "similar" -> io.github.galis228.materialereader.ui.ai.SimilarScreen(id, back) { q -> nav.navigate("catalog?q=" + Uri.encode(q)) }
+                                "page" -> {
+                                    val pos = remember(id) { library.entry(id)?.position ?: 0 }
+                                    val a0 = e.arguments?.getInt("a")?.takeIf { it >= 0 } ?: pos
+                                    val z0 = e.arguments?.getInt("z")?.takeIf { it > a0 } ?: (a0 + 6)
+                                    io.github.galis228.materialereader.ui.ai.PageAnalysisScreen(id, a0, z0, f, back)
+                                }
+                                else -> LaunchedEffect(Unit) { nav.popBackStack() }
+                            }
+                        }
+                    }
+                    composable("models") { Anim { io.github.galis228.materialereader.ui.ai.ModelsScreen(onBack = { nav.popBackStack() }) } }
                     composable(
                         "reader/{id}?b={b}&c={c}",
                         arguments = listOf(
@@ -97,22 +170,28 @@ class MainActivity : ComponentActivity() {
                         ),
                     ) { entry ->
                         val b = entry.arguments?.getInt("b") ?: -1
+                        val rid = entry.arguments?.getString("id").orEmpty()
                         ReaderScreen(
-                            id = entry.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() },
+                            id = rid, onBack = { nav.popBackStack() },
                             onAppSettings = { nav.navigate("settings") },
                             startAt = if (b >= 0) b to (entry.arguments?.getInt("c") ?: 0) else null,
                             onOpenBook = { next -> nav.navigate("reader/$next") { popUpTo("reader/{id}?b={b}&c={c}") { inclusive = true } } },
+                            onAiTool = { t, f, a, z -> nav.navigate("aitool/$rid/$t?" + listOfNotNull(f?.let { "f=" + Uri.encode(it) }, a?.let { "a=$it" }, z?.let { "z=$it" }).joinToString("&")) },
+                            onAiHub = { nav.navigate("ai/$rid") },
                         )
                     }
                     composable("search") {
                         io.github.galis228.materialereader.ui.GlobalSearchScreen(onBack = { nav.popBackStack() },
                             onOpenAt = { id, b, c -> nav.navigate("reader/$id?b=$b&c=$c") })
                     }
-                    composable("catalog") {
-                        CatalogScreen(onBack = { nav.popBackStack() }, onOpenBook = { id -> nav.navigate("reader/$id") })
+                    composable("catalog?q={q}", arguments = listOf(androidx.navigation.navArgument("q") { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                        CatalogScreen(onBack = { nav.popBackStack() }, onOpenBook = { id -> nav.navigate("reader/$id") }, initialQuery = e.arguments?.getString("q"))
                     }
-                    composable("settings") { AppSettingsScreen(onBack = { nav.popBackStack() }) }
-                    composable("words") { io.github.galis228.materialereader.ui.WordsScreen(onBack = { nav.popBackStack() }) }
+                    composable("settings") { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) { AppSettingsScreen(onBack = { nav.popBackStack() }) } }
+                    composable("words") { CompositionLocalProvider(io.github.galis228.materialereader.ui.LocalInTab provides true) { io.github.galis228.materialereader.ui.WordsScreen(onBack = { nav.popBackStack() }) } }
+                }
+                }
+                }
                 }
                 update?.let { UpdateDialog(it) { update = null } }
                 var crash by remember { mutableStateOf(io.github.galis228.materialereader.data.CrashLog.pending(this@MainActivity)) }

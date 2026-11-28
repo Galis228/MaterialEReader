@@ -154,7 +154,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
         }
         open?.let { e ->
             CloseableSheet({ open = null }) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 48.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 0.dp)) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(kind(e.type).second), Alignment.Center) { Icon(kind(e.type).third, null, tint = Color.White) }
                     Column(Modifier.padding(start = 10.dp)) {
                         Text(e.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

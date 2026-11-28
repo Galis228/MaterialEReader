@@ -294,7 +294,7 @@ private fun SearchResults(intel: Intel, q: String, onOpenTool: (String, String?)
 private fun AnswerSheet(n: AiNote, intel: Intel?, streaming: Boolean, onOpenTool: (String, String?) -> Unit, onOpenAt: (Int) -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     CloseableSheet(onDismiss) {
-        Text(n.query.ifEmpty { n.kind }, Modifier.padding(end = 48.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(n.query.ifEmpty { n.kind }, Modifier.padding(end = 0.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(listOf(n.kind, n.chapter).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) { RichAnswer(n.answer) }
         if (streaming) LinearProgressIndicator(Modifier.fillMaxWidth())

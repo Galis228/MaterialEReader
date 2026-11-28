@@ -35,7 +35,7 @@ private val MODES = listOf("explain" to "Объяснить", "simple" to "Пр�
 /** The page under a magnifier: explain it, retell it simply, its allusions, its hard words; long-press a sentence for just that one. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PageAnalysisScreen(bookId: String, from: Int, to: Int, onBack: () -> Unit) {
+fun PageAnalysisScreen(bookId: String, from: Int, to: Int, mode0: String?, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ai = remember { Ai.get(ctx) }
@@ -46,7 +46,7 @@ fun PageAnalysisScreen(bookId: String, from: Int, to: Int, onBack: () -> Unit) {
             val a = from.coerceIn(0, bl.size); bl.subList(a, minOf(maxOf(to, a + 1), bl.size)).joinToString("\n") { it.text }
         }.getOrDefault("")
     }
-    var mode by rememberSaveable { mutableStateOf("explain") }
+    var mode by rememberSaveable { mutableStateOf(mode0?.takeIf { m -> MODES.any { it.first == m } } ?: "explain") }
     var deep by rememberSaveable { mutableStateOf(false) }
     var showText by rememberSaveable { mutableStateOf(false) }
     val answers = remember { mutableStateMapOf<String, String>() }
@@ -129,7 +129,7 @@ private fun SentenceSheet(s: String, sys: String, onDismiss: () -> Unit) {
         }.onFailure { if (it is CancellationException) throw it; out = it.message ?: "Ошибка" }
     }
     CloseableSheet(onDismiss) {
-        Text("«$s»", Modifier.padding(end = 48.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("«$s»", Modifier.padding(end = 0.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
         if (out.isBlank()) LinearProgressIndicator(Modifier.fillMaxWidth()) else RichAnswer(out)
     }

@@ -66,7 +66,7 @@ fun WordsScreen(onBack: () -> Unit) {
     var toDelete by remember { mutableStateOf<Word?>(null) }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Слова") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } })
+        TopAppBar(title = { Text("Слова") }, navigationIcon = { if (!LocalInTab.current) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } })
     }) { pad ->
         if (all.isEmpty()) {
             Box(Modifier.padding(pad).fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {

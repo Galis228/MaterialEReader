@@ -165,7 +165,7 @@ fun AppSettingsScreen(onBack: () -> Unit) {
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(title = { Text(page?.title ?: "Настройки") }, scrollBehavior = scroll, navigationIcon = {
-                IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
+                if (page != null || !LocalInTab.current) IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
             })
         },
         snackbarHost = { SnackbarHost(snackbar) },

@@ -101,7 +101,7 @@ fun ImageViewer(book: ParsedBook, src: String, caption: String, onDismiss: () ->
 @Composable
 fun TableViewer(text: String, onDismiss: () -> Unit) {
     val rows = remember(text) { text.lines().map { it.split(Block.TABLE_SEP).map(String::trim) } }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text("Таблица", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
             RichAnswer(Rich.table(rows.first(), rows.drop(1)))

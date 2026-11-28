@@ -149,6 +149,9 @@ class IntelRepo private constructor(private val ctx: Context) {
 
     private fun file(id: String) = File(dir, "$id.json")
 
+    /** Books the AI has started reading (cheap: just the file names). */
+    fun knownBooks(): Set<String> = dir.list()?.filter { it.endsWith(".json") && it.indexOf('.') == it.length - 5 }?.map { it.dropLast(5) }?.toSet() ?: emptySet()
+
     suspend fun get(id: String): Intel = lock.withLock {
         cache[id] ?: withContext(Dispatchers.IO) {
             runCatching { Intel.fromJson(id, JSONObject(file(id).readText())) }.getOrElse { Intel(id) }
@@ -177,7 +180,12 @@ class IntelRepo private constructor(private val ctx: Context) {
         _version.value++
     }
 
-    fun forget(id: String) { jobs.remove(id)?.cancel(); cache.remove(id); file(id).delete(); _version.value++ }
+    fun forget(id: String) {
+        jobs.remove(id)?.cancel(); cache.remove(id)
+        dir.listFiles()?.filter { it.name.startsWith("$id.") }?.forEach { it.delete() }
+        _progress.value = _progress.value - id
+        _version.value++
+    }
 
     /**
      * The same intel with what earlier volumes of the series knew, when "remember past volumes" is on.

@@ -98,7 +98,7 @@ internal fun EntrySheet(bookId: String, intel: Intel, e: IEntry, onOpen: (String
     var edit by remember { mutableStateOf(false) }
     if (edit) { EntryEditor(bookId, e) { edit = false; onDismiss() }; return }
     CloseableSheet(onDismiss) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 48.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 0.dp)) {
             Icon(SECTIONS[e.section]?.second ?: Icons.Rounded.Lightbulb, null, tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.padding(start = 10.dp)) {
                 Text(e.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

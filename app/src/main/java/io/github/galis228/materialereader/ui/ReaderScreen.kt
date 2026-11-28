@@ -45,6 +45,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -148,7 +149,8 @@ private sealed interface LoadState {
 }
 
 @Composable
-fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {}, startAt: Pair<Int, Int>? = null, onOpenBook: (String) -> Unit = {}) {
+fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {}, startAt: Pair<Int, Int>? = null, onOpenBook: (String) -> Unit = {},
+                 onAiTool: (tool: String, focus: String?, from: Int?, to: Int?) -> Unit = { _, _, _, _ -> }, onAiHub: () -> Unit = {}) {
     val ctx = LocalContext.current
     val library = remember { Library.get(ctx) }
     val repo = remember { SettingsRepo(ctx) }
@@ -184,6 +186,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {},
             is LoadState.Ready -> BookReader(
                 id = id, book = st.book, startBlock = startAt?.first ?: entry?.position ?: 0, startOffset = if (startAt != null) 0 else entry?.offset ?: 0,
                 startChar = startAt?.second ?: entry?.charPos ?: 0, settings = s, colors = colors, onSettings = onSettings, onBack = onBack, onAppSettings = onAppSettings,
+                onAiTool = onAiTool, onAiHub = onAiHub, lastOpenedAt = entry?.lastOpenedAt ?: 0L,
             )
         }
     }
@@ -201,6 +204,8 @@ class ReaderController {
     var jumpTo: (block: Int, char: Int) -> Unit = { _, _ -> }
     var turn: (dir: Int) -> Unit = {}
     var visibleText: () -> String = { "" }
+    /** Blocks on screen now: first until last (exclusive). */
+    var visibleBlocks: () -> IntRange = { block until block + 1 }
     /** Pages left until the next chapter (page mode only). */
     var pagesToChapter by mutableStateOf<Int?>(null)
     /** Auto-scroll running (scroll mode). */
@@ -218,14 +223,20 @@ private fun BookReader(
     id: String, book: ParsedBook, startBlock: Int, startOffset: Int, startChar: Int,
     settings: ReaderSettings, colors: PageColors,
     onSettings: (ReaderSettings) -> Unit, onBack: () -> Unit, onAppSettings: () -> Unit,
+    onAiTool: (tool: String, focus: String?, from: Int?, to: Int?) -> Unit = { _, _, _, _ -> }, onAiHub: () -> Unit = {}, lastOpenedAt: Long = 0L,
 ) {
-    val library = Library.get(LocalContext.current)
+    val ctx = LocalContext.current
+    val library = Library.get(ctx)
     val scope = rememberCoroutineScope()
     val ctl = remember { ReaderController().apply { block = startBlock.coerceIn(0, (book.blocks.size - 1).coerceAtLeast(0)); char = startChar } }
     var uiVisible by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var paragraph by remember { mutableIntStateOf(0) }
     var aiPreset by remember { mutableStateOf<String?>(null) }
+    var aiAsk by remember { mutableStateOf<String?>(null) }
+    var aiRecap by remember { mutableStateOf(false) }
+    var recapPlaque by remember { mutableStateOf(!settings.simpleMode && lastOpenedAt > 0 && System.currentTimeMillis() - lastOpenedAt > 36 * 3_600_000L && startBlock > 10) }
+    LaunchedEffect(recapPlaque) { if (recapPlaque) { kotlinx.coroutines.delay(15_000); recapPlaque = false } }
     var searchQuery by remember { mutableStateOf("") }
     // Background sound lives as long as the book is open
     DisposableEffect(settings.ambient) {
@@ -254,6 +265,12 @@ private fun BookReader(
         IntArray(book.blocks.size + 1).also { a -> book.blocks.forEachIndexed { i, b -> a[i + 1] = a[i] + countWords(b.text) } }
     }
     val chapterIndex by remember(book) { derivedStateOf { book.chapters.indexOfLast { it.startBlock <= ctl.block }.coerceAtLeast(0) } }
+    // «Дочитывать вместе со мной»: the AI reads on as each chapter is finished
+    LaunchedEffect(chapterIndex) {
+        if (!ctx.getSharedPreferences("ai_seen", 0).getBoolean("auto_$id", false)) return@LaunchedEffect
+        kotlinx.coroutines.delay(4000)
+        io.github.galis228.materialereader.ai.IntelRepo.get(ctx).update(id, ctl.block + 1)
+    }
 
     SystemBars(uiVisible, colors.isDark, settings.keepScreenOn && !(bedtimeEnd != null && bedtimeLeft <= 0f))
 
@@ -362,7 +379,7 @@ private fun BookReader(
             TapAction.PREV -> ctl.turn(-1)
             TapAction.MENU -> uiVisible = !uiVisible
             TapAction.BOOKMARK -> toggleBookmark()
-            TapAction.AI -> { aiPreset = null; sheet = Sheet.AI }
+            TapAction.AI -> { aiPreset = null; aiAsk = null; sheet = Sheet.AI }
             TapAction.SEARCH -> sheet = Sheet.SEARCH
             TapAction.CONTENTS -> sheet = Sheet.TOC
             TapAction.NIGHT -> onSettings(settings.copy(theme = if (colors.isDark) ReaderTheme.PAPER else ReaderTheme.NIGHT))
@@ -496,6 +513,29 @@ private fun BookReader(
             }
         }
 
+        // back after a break: offer a reminder of what happened, for a few seconds
+        AnimatedVisibility(recapPlaque && !uiVisible && sheet == null, Modifier.align(Alignment.TopCenter), enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+            androidx.compose.material3.Surface(
+                onClick = {
+                    recapPlaque = false
+                    scope.launch {
+                        val hasRecaps = runCatching { io.github.galis228.materialereader.ai.IntelRepo.get(ctx).snapshot(id, series = false).recaps.isNotEmpty() }.getOrDefault(false)
+                        if (hasRecaps) onAiTool("recap", null, null, null) else { aiPreset = null; aiAsk = null; aiRecap = true; sheet = Sheet.AI }
+                    }
+                },
+                shape = RoundedCornerShape(24.dp), color = colors.panel, contentColor = colors.text, shadowElevation = 6.dp,
+                modifier = Modifier.statusBarsPadding().padding(top = 12.dp),
+            ) {
+                Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.History, null, Modifier.size(18.dp))
+                    Text("  Напомнить, что было?", fontSize = 14.sp)
+                    IconButton(onClick = { recapPlaque = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(androidx.compose.material.icons.Icons.Rounded.Clear, "Не надо", Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(footnote != null && !uiVisible, Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             var shown by remember { mutableStateOf<Footnote?>(null) }
@@ -529,7 +569,7 @@ private fun BookReader(
             BottomPanel(
                 book, ctl, colors, minutesLeft = (leftWords.toFloat() / wpm).roundToInt(), personal = calibrated,
                 onText = { sheet = Sheet.TEXT; uiVisible = false }, onToc = { sheet = Sheet.TOC },
-                onAi = { aiPreset = null; sheet = Sheet.AI },
+                onAi = { aiPreset = null; aiAsk = null; sheet = Sheet.AI },
                 simple = settings.simpleMode,
                 bedtimeOn = bedtimeEnd != null,
                 canBack = backStack.isNotEmpty(), canForward = fwdStack.isNotEmpty(),
@@ -566,19 +606,30 @@ private fun BookReader(
             initial = selection ?: 0..0, bookTitle = book.title, highlights = hlMap[paragraph].orEmpty(),
             onPut = { h -> scope.launch { library.putHighlight(id, h) } },
             onRemove = { c -> scope.launch { library.removeHighlight(id, c) } },
-            onAskAi = { text -> aiPreset = text; sheet = Sheet.AI },
+            onAskAi = { text -> aiPreset = text; aiAsk = null; sheet = Sheet.AI },
             bookId = id,
+            onLookup = { w ->
+                // a character opens on the map, a place or term in the reference; otherwise ask the AI who or what it is
+                scope.launch {
+                    val i = runCatching { io.github.galis228.materialereader.ai.IntelRepo.get(ctx).snapshot(id) }.getOrNull()
+                    val p = i?.person(w); val pl = i?.place(w); val e = i?.entry(w)
+                    sheet = null
+                    when {
+                        p != null -> onAiTool("map", p.name, null, null)
+                        pl != null -> onAiTool("places", pl.name, null, null)
+                        e != null -> onAiTool("ref", e.name, null, null)
+                        else -> { aiPreset = null; aiAsk = w; sheet = Sheet.AI }
+                    }
+                }
+            },
         ) { if (sheet == Sheet.SELECT) sheet = null }
         Sheet.AI -> AiSheet(
-            book, ctl.block, book.chapters.getOrNull(chapterIndex)?.startBlock ?: 0,
-            pageText = { aiPreset ?: ctl.visibleText() }, preset = aiPreset,
+            book, ctl.block, preset = aiPreset, ask = aiAsk, recapNow = aiRecap,
             onOpenSettings = { sheet = null; onAppSettings() },
             bookId = id, chapterTitle = book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
-            onJournal = { q, ans ->
-                // a journal entry is a note on the current paragraph that colors no text (empty range)
-                scope.launch { library.putHighlight(id, io.github.galis228.materialereader.data.Highlight(ctl.block, 0, "📓 $q\n$ans", System.currentTimeMillis(), 0, 0)) }
-            },
-        ) { sheet = null }
+            onTool = { t, f -> sheet = null; val r = ctl.visibleBlocks(); if (t == "page") onAiTool(t, f, r.first, r.last + 1) else onAiTool(t, f, null, null) },
+            onHub = { sheet = null; onAiHub() },
+        ) { sheet = null; aiAsk = null; aiRecap = false }
         null -> {}
     }
 }
@@ -635,6 +686,7 @@ private fun ScrollContent(
     ctl.jumpTo = { b, _ -> scope.launch { list.scrollToItem(b) } }
     ctl.jumpToSlider = { v -> scope.launch { list.scrollToItem(v.roundToInt()) } }
     ctl.visibleText = { list.layoutInfo.visibleItemsInfo.joinToString("\n") { book.blocks[it.index].text } }
+    ctl.visibleBlocks = { list.layoutInfo.visibleItemsInfo.let { v -> if (v.isEmpty()) ctl.block until ctl.block + 1 else v.first().index until v.last().index + 1 } }
     ctl.turn = { dir ->
         scope.launch {
             val step = list.layoutInfo.viewportSize.height - with(density) { (s.fontSize * s.lineHeight * 1.5f).sp.toPx() }
@@ -823,6 +875,10 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
         ctl.pagesToChapter = ((nextChapterSpread - spread) * per).coerceAtLeast(1)
         ctl.jumpTo = { b, ch -> spread = (list.indexOfPosition(b, ch) / per).coerceIn(0, spreads - 1) }
         ctl.jumpToSlider = { v -> spread = v.roundToInt().coerceIn(0, spreads - 1) }
+        ctl.visibleBlocks = {
+            val sl = (0 until per).mapNotNull { list.getOrNull(spread * per + it) }.flatMap { it.slices }
+            if (sl.isEmpty()) ctl.block until ctl.block + 1 else sl.minOf { it.block } until sl.maxOf { it.block } + 1
+        }
         ctl.visibleText = {
             (0 until per).mapNotNull { list.getOrNull(spread * per + it) }.joinToString("\n") { pg ->
                 pg.slices.joinToString("\n") { sl -> book.blocks[sl.block].text.let { t -> t.substring(sl.start.coerceAtMost(t.length), sl.end.coerceAtMost(t.length)) } }

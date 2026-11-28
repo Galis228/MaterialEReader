@@ -100,11 +100,8 @@ fun ToolScaffold(title: String, sub: String, sharedKey: String, onBack: () -> Un
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CloseableSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Box {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(), content = content)
-            FilledTonalIconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp)) { Icon(Icons.Rounded.Close, "Закрыть") }
-        }
+    io.github.galis228.materialereader.ui.XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(), content = content)
     }
 }
 

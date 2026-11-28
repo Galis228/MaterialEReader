@@ -138,7 +138,7 @@ private sealed interface Pick {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: () -> Unit, onWords: () -> Unit = {}, onStats: () -> Unit = {}, onAiNotes: () -> Unit = {}, onSearch: () -> Unit = {}) {
+fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: () -> Unit, onWords: () -> Unit = {}, onStats: () -> Unit = {}, onAiNotes: () -> Unit = {}, onSearch: () -> Unit = {}, onFindBook: (String) -> Unit = {}, onAiBook: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val library = remember { Library.get(ctx) }
     val books by library.books.collectAsState()
@@ -158,7 +158,6 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var shelfPickFor by remember { mutableStateOf<Set<String>?>(null) }
     var showSheet by remember { mutableStateOf(false) }
-    var overflow by remember { mutableStateOf(false) }
     val repo = remember { io.github.galis228.materialereader.data.SettingsRepo(ctx) }
     val st = repo.settings.collectAsState(initial = null).value
     val simple = st?.simpleMode == true
@@ -255,19 +254,8 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
                     if (!simple) IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Поиск по всем книгам") }
                     if (layout == io.github.galis228.materialereader.data.LibraryLayout.ROWS && !simple)
                         IconButton(onClick = { showSheet = true }) { Icon(Icons.Rounded.Tune, "Показать и сортировать") }
+                    if (!simple) IconButton(onClick = { manageShelves = true }) { Icon(Icons.AutoMirrored.Rounded.Label, "Мои полки") }
                     IconButton(onClick = onCatalog) { Icon(Icons.Rounded.TravelExplore, "Каталоги книг") }
-                    Box {
-                        IconButton(onClick = { overflow = true }) { Icon(Icons.Rounded.MoreVert, "Ещё") }
-                        DropdownMenu(overflow, { overflow = false }) {
-                            if (!simple) {
-                                DropdownMenuItem({ Text("Статистика") }, leadingIcon = { Icon(Icons.Rounded.Insights, null) }, onClick = { overflow = false; onStats() })
-                                DropdownMenuItem({ Text("Результаты ИИ") }, leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) }, onClick = { overflow = false; onAiNotes() })
-                                DropdownMenuItem({ Text("Слова") }, leadingIcon = { Icon(Icons.Rounded.School, null) }, onClick = { overflow = false; onWords() })
-                                DropdownMenuItem({ Text("Мои полки") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null) }, onClick = { overflow = false; manageShelves = true })
-                            }
-                            DropdownMenuItem({ Text("Настройки") }, leadingIcon = { Icon(Icons.Rounded.Settings, null) }, onClick = { overflow = false; onSettings() })
-                        }
-                    }
                 },
             )
         },
@@ -339,7 +327,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
                     }
                 }
                 if (wishMode) {
-                    items(wishes, key = { "w" + it.id }, span = { GridItemSpan(maxLineSpan) }) { w -> WishRow(w, onOpened = onOpen) }
+                    items(wishes, key = { "w" + it.id }, span = { GridItemSpan(maxLineSpan) }) { w -> WishRow(w, onOpened = onOpen, onFind = onFindBook) }
                 } else if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(if (pick is Pick.S) "На этой полке пока пусто — долгое нажатие на книгу → «Полки» или «Выбрать»" else "Здесь пока пусто",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp), textAlign = TextAlign.Center)
@@ -392,7 +380,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
     menuFor?.let { b ->
         // keep the sheet showing fresh data (cover, read mark) for the same book
         val fresh = books.firstOrNull { it.id == b.id } ?: b
-        BookMenuSheet(fresh, onOpen = { onOpen(b.id) }, onDelete = { toDelete = listOf(fresh) },
+        BookMenuSheet(fresh, onOpen = { onOpen(b.id) }, onAi = { onAiBook(b.id) }, onDelete = { toDelete = listOf(fresh) },
             onSelect = { selected = setOf(fresh.id); if (home) rowsHome = false },
             onAutoShelf = { name, count -> scope.launch { snackbar.showSnackbar("Полка «$name»: ${booksWord(count)}") }; pick = Pick.S(name); rowsHome = false },
         ) { menuFor = null }
@@ -495,7 +483,7 @@ private fun ShowSheet(
     onPick: (Pick) -> Unit, onHome: () -> Unit, onSort: (Sort) -> Unit, onView: (View) -> Unit, onNewShelf: () -> Unit, onManage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    XSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Показать", style = MaterialTheme.typography.headlineSmall)
             @Composable fun sec(t: String, content: @Composable () -> Unit) {
@@ -542,7 +530,7 @@ private fun ShowSheet(
 @Composable
 private fun PickShelfSheet(count: Int, shelves: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    XSheet(onDismissRequest = onDismiss) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("${booksWord(count)} на полку", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
             OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("Новая полка") },
@@ -666,7 +654,7 @@ private fun ListRow(b: BookEntry, modifier: Modifier) {
 
 /** A wished-for book: download in one tap (it then leaves the list), or remove. */
 @Composable
-private fun WishRow(w: io.github.galis228.materialereader.data.Wish, onOpened: (String) -> Unit) {
+private fun WishRow(w: io.github.galis228.materialereader.data.Wish, onOpened: (String) -> Unit, onFind: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -691,6 +679,7 @@ private fun WishRow(w: io.github.galis228.materialereader.data.Wish, onOpened: (
                         busy = false
                     }
                 }) { Text("Скачать ${best.label}") }
+                else androidx.compose.material3.FilledTonalButton(onClick = { onFind("${w.title} ${w.author}".trim()) }) { Text("Найти в каталогах") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { io.github.galis228.materialereader.data.Wishlist.get(ctx).remove(w.id) }) { Text("Убрать") }
             }

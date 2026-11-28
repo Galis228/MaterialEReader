@@ -80,11 +80,10 @@ import kotlin.math.roundToInt
 fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, onDismiss: () -> Unit) {
     // Transparent scrim and a short sheet: the page stays visible above, so every change is seen right away
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.40f).dp
-    ModalBottomSheet(
+    XSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         scrimColor = androidx.compose.ui.graphics.Color.Transparent,
-        dragHandle = { BottomSheetDefaults.DragHandle(Modifier.padding(top = 4.dp, bottom = 0.dp)) },
     ) {
         var tab by remember { mutableIntStateOf(0) }
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -242,7 +241,7 @@ fun TocSheet(
     noSpoilers: Boolean = false,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    XSheet(onDismissRequest = onDismiss) {
         var tab by remember { mutableIntStateOf(0) }
         PrimaryTabRow(selectedTabIndex = tab) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Главы") })

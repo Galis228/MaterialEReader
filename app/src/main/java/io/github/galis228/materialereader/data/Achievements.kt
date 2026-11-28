@@ -29,8 +29,7 @@ object Achievements {
         val done = books.filter { it.finished }
         val finished = done.size.toLong()
         val hours = books.sumOf { it.readingMillis } / 3_600_000L
-        val quotes = books.sumOf { b -> b.highlights.count { !it.note.startsWith("📓") } }.toLong()
-        val journal = books.sumOf { b -> b.highlights.count { it.note.startsWith("📓") } }.toLong()
+        val quotes = books.sumOf { b -> b.highlights.count { !it.isJournal } }.toLong()
         val words = Words.get(ctx).all.value.size.toLong()
         val history = io.github.galis228.materialereader.ai.AiHistory.get(ctx).all.value
         val ai = history.size.toLong()
@@ -71,7 +70,6 @@ object Achievements {
             Achievement("🛒", "Охотник за книгами", "Скачать %n книг из каталогов", stats.count("catalog"), listOf(10, 50, 200)),
             Achievement("✍️", "Цитатник", "Выделить %n цитат", quotes, listOf(20, 100, 500)),
             Achievement("🗃️", "Словарный запас", "Собрать %n карточек слов", words, listOf(50, 200, 1000)),
-            Achievement("📓", "Дневник читателя", "Ответить на %n вопросов дневника", journal, listOf(5, 25, 100)),
             Achievement("✨", "Исследователь", "Спросить ИИ о книге %n раз", ai, listOf(10, 100, 500)),
             Achievement("🔗", "Вся серия", "Дочитать серию целиком", series, listOf(1, 3, 10)),
             Achievement("🎯", "Цель года", "Выполнить цель на $year год", thisYear, stats.yearGoal.toLong()),

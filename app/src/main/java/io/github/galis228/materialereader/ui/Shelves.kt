@@ -74,7 +74,7 @@ fun BookShelvesSheet(bookId: String, onDismiss: () -> Unit) {
         name = ""
         if (n !in book.shelves) scope.launch { library.toggleShelf(book.id, n) }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("Полки", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
             Text(book.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -113,7 +113,7 @@ fun ShelfManagerSheet(onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf<String?>(null) }
     var editText by remember { mutableStateOf("") }
     var toDelete by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("Мои полки", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
             Text("Книгу на полку — долгое нажатие на книгу → «Полки»", style = MaterialTheme.typography.bodySmall,

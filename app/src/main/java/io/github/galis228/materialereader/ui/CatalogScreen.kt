@@ -84,7 +84,7 @@ private object CoverCache {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CatalogScreen(onBack: () -> Unit, onOpenBook: (String) -> Unit) {
+fun CatalogScreen(onBack: () -> Unit, onOpenBook: (String) -> Unit, initialQuery: String? = null) {
     val ctx = LocalContext.current
     val library = remember { Library.get(ctx) }
     val catalogs = remember { Opds.catalogs(ctx) }
@@ -123,7 +123,12 @@ fun CatalogScreen(onBack: () -> Unit, onOpenBook: (String) -> Unit) {
         open(Opds.searchUrl(template, q))
     }
 
-    LaunchedEffect(catalogIndex) { stack.clear(); catalog?.let { open(it.url) } }
+    LaunchedEffect(catalogIndex) {
+        stack.clear()
+        val q0 = initialQuery?.takeIf { it.isNotBlank() && stack.isEmpty() }
+        val t = catalog?.searchTemplate
+        if (q0 != null && t != null && query.isEmpty()) { query = q0; catalog.let { stack += it.url }; open(Opds.searchUrl(t, q0)) } else catalog?.let { open(it.url) }
+    }
     BackHandler(enabled = stack.size > 1) { stack.removeAt(stack.lastIndex); open(stack.last(), push = false) }
 
     Scaffold(

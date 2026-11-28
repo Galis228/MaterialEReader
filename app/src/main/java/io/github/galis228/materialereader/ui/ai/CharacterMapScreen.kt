@@ -270,7 +270,7 @@ private fun RelSheet(bookId: String, intel: Intel, e: IRel, onCenter: (String) -
     var fix by remember { mutableStateOf(false) }
     CloseableSheet(onDismiss) {
         val pa = intel.people[e.a]; val pb = intel.people[e.b]
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 48.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 0.dp)) {
             Avatar(e.a, groupColor(pa?.group ?: "")); Text(e.a, fontWeight = FontWeight.Bold); Text("и"); Avatar(e.b, groupColor(pb?.group ?: "")); Text(e.b, fontWeight = FontWeight.Bold)
         }
         val (label, col, _) = REL_TYPES[e.type] ?: REL_TYPES["other"]!!

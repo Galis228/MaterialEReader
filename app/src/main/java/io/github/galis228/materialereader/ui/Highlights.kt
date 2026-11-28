@@ -186,7 +186,7 @@ fun SearchSheet(book: ParsedBook, initial: String, onQuery: (String) -> Unit, on
         value = withContext(Dispatchers.Default) { searchBook(book, query) }
     }
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxH).navigationBarsPadding()) {
             OutlinedTextField(
                 query, { query = it; onQuery(it) }, singleLine = true, placeholder = { Text("Найти в книге") },

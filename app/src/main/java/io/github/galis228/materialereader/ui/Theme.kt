@@ -1,6 +1,10 @@
 package io.github.galis228.materialereader.ui
 
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.rounded.Close
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import android.os.Build
@@ -188,4 +192,49 @@ fun pageColors(s: io.github.galis228.materialereader.data.ReaderSettings, scheme
     val dark = bg.luminance() < 0.4f
     val text = if (s.textColor != 0L) Color(s.textColor.toInt()) else if (s.bgColor != 0L) (if (dark) Color(0xFFDDD8CF) else Color(0xFF222222)) else base.text
     return PageColors(bg, text, text.copy(alpha = 0.65f), base.accent, androidx.compose.ui.graphics.lerp(bg, text, 0.07f), dark)
+}
+
+/** True on the main tabs (Книги, Статистика, ИИ, Слова, Настройки): their screens show no back arrow. */
+val LocalInTab = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Whether «Простой режим» is on (fewer buttons, bigger text). */
+@androidx.compose.runtime.Composable
+fun rememberSimpleMode(): Boolean {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val repo = androidx.compose.runtime.remember { io.github.galis228.materialereader.data.SettingsRepo(ctx) }
+    return repo.settings.androidx_collect()
+}
+
+@androidx.compose.runtime.Composable
+private fun kotlinx.coroutines.flow.Flow<io.github.galis228.materialereader.data.ReaderSettings>.androidx_collect(): Boolean =
+    androidx.compose.runtime.produceState(false, this) { collect { value = it.simpleMode } }.value
+
+/**
+ * A bottom sheet with a close cross next to the drag handle: it slides away like a swipe down.
+ * Use instead of ModalBottomSheet everywhere.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@androidx.compose.runtime.Composable
+fun XSheet(
+    onDismissRequest: () -> Unit,
+    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
+    sheetState: androidx.compose.material3.SheetState = androidx.compose.material3.rememberModalBottomSheetState(),
+    scrimColor: Color = androidx.compose.material3.BottomSheetDefaults.ScrimColor,
+    content: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismissRequest)
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState, scrimColor = scrimColor,
+        dragHandle = {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxWidth()) {
+                androidx.compose.material3.BottomSheetDefaults.DragHandle(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center))
+                androidx.compose.material3.IconButton(
+                    onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { dismiss() } },
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.CenterEnd).padding(end = 8.dp, top = 4.dp),
+                ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Закрыть") }
+            }
+        },
+        content = content,
+    )
 }

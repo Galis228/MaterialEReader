@@ -97,21 +97,19 @@ object PendingCover {
 @Composable
 fun BookMenuSheet(
     book: BookEntry, onOpen: () -> Unit, onDelete: () -> Unit,
-    onSelect: () -> Unit = {}, onAutoShelf: (name: String, count: Int) -> Unit = { _, _ -> }, onDismiss: () -> Unit,
+    onSelect: () -> Unit = {}, onAutoShelf: (name: String, count: Int) -> Unit = { _, _ -> }, onAi: () -> Unit = {}, onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val library = Library.get(LocalContext.current)
     var covers by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var shelving by remember { mutableStateOf(false) }
-    var aiNotes by remember { mutableStateOf(false) }
-    if (aiNotes) { BookAiNotesSheet(book.id, book.title) { aiNotes = false; onDismiss() }; return }
     val aiCount = io.github.galis228.materialereader.ai.AiHistory.get(LocalContext.current).all.collectAsState().value.count { it.bookId == book.id }
     if (shelving) { BookShelvesSheet(book.id) { shelving = false; onDismiss() }; return }
     if (covers) { CoverSheet(book) { covers = false; onDismiss() }; return }
     if (editing) { EditBookDialog(book) { editing = false; onDismiss() }; return }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    XSheet(onDismissRequest = onDismiss) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 BookCover(book, Modifier.width(48.dp).height(70.dp), corner = 6.dp, titleSize = 8)
@@ -164,8 +162,8 @@ fun BookMenuSheet(
             ListItem({ Text("Полки") }, Modifier.clickable { shelving = true },
                 supportingContent = { Text(if (book.shelves.isEmpty()) "Не на полке" else book.shelves.joinToString(", ")) },
                 leadingContent = { Icon(Icons.AutoMirrored.Rounded.Label, null) }, colors = colors)
-            if (aiCount > 0) ListItem({ Text("Результаты ИИ") }, Modifier.clickable { aiNotes = true },
-                supportingContent = { Text("Сохранено: $aiCount") },
+            if (!book.isComic) ListItem({ Text("ИИ о книге") }, Modifier.clickable { onDismiss(); onAi() },
+                supportingContent = { Text(if (aiCount > 0) "Персонажи, хронология, пересказы · ответов: $aiCount" else "Персонажи, хронология, пересказы") },
                 leadingContent = { Icon(Icons.Rounded.AutoAwesome, null) }, colors = colors)
             ListItem({ Text("Название, автор, серия") }, Modifier.clickable { editing = true },
                 leadingContent = { Icon(Icons.Rounded.Edit, null) }, colors = colors)
@@ -273,7 +271,7 @@ private fun CoverSheet(book: BookEntry, onDismiss: () -> Unit) {
     }
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.75f).dp
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.heightIn(max = maxH).navigationBarsPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Обложка: ${book.title}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

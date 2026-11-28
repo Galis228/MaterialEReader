@@ -33,6 +33,7 @@ data class Bookmark(val block: Int, val charPos: Int, val snippet: String, val c
  */
 data class Highlight(val block: Int, val color: Int, val note: String, val createdAt: Long, val start: Int = -1, val end: Int = -1) {
     val whole get() = start < 0
+    val isJournal get() = note.startsWith("📓") && start == 0 && end == 0
     fun text(blockText: String) = if (whole) blockText else blockText.substring(start.coerceIn(0, blockText.length), end.coerceIn(0, blockText.length))
 }
 
@@ -317,6 +318,15 @@ class Library private constructor(private val ctx: Context) {
         val ids = _books.value.filter(match).map { it.id }
         addToShelf(ids, name)
         return name to ids.size
+    }
+
+    /** The reading journal is gone: once, drop its entries (notes on an empty range starting with 📓). */
+    suspend fun dropJournal(ctx: Context) {
+        val p = ctx.getSharedPreferences("migrations", 0)
+        if (p.getBoolean("journal_gone", false)) return
+        val ids = _books.value.filter { b -> b.highlights.any { it.isJournal } }.map { it.id }
+        if (ids.isNotEmpty()) editMany(ids) { b -> b.copy(highlights = b.highlights.filterNot { it.isJournal }) }
+        p.edit().putBoolean("journal_gone", true).apply()
     }
 
     suspend fun editMany(ids: Collection<String>, change: (BookEntry) -> BookEntry) = mutex.withLock {

@@ -66,7 +66,7 @@ fun StatsScreen(onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Статистика") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } })
+        TopAppBar(title = { Text("Статистика") }, navigationIcon = { if (!LocalInTab.current) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } })
     }) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),

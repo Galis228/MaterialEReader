@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MenuBook
@@ -101,7 +102,7 @@ fun sentenceAround(text: String, range: IntRange): String {
 fun SelectionSheet(
     blockText: String, blockIndex: Int, initial: IntRange, bookTitle: String,
     highlights: List<Highlight>, onPut: (Highlight) -> Unit, onRemove: (Long) -> Unit,
-    onAskAi: (String) -> Unit, bookId: String = "", onDismiss: () -> Unit,
+    onAskAi: (String) -> Unit, bookId: String = "", onLookup: (String) -> Unit = {}, onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -156,7 +157,7 @@ fun SelectionSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = {
+    XSheet(onDismissRequest = {
         // a changed note is kept with the highlight it belongs to
         overlapping.firstOrNull()?.let { h -> if (h.note != note.trim()) onPut(h.copy(note = note.trim())) }
         onDismiss()
@@ -209,6 +210,7 @@ fun SelectionSheet(
                 AssistChip(onClick = { showNote = !showNote }, label = { Text("Заметка") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Notes, null, Modifier.size(18.dp)) })
                 AssistChip(onClick = { copy(ctx, selected) }, label = { Text("Копировать") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)) })
                 AssistChip(onClick = { share(ctx, selected) }, label = { Text("Поделиться") }, leadingIcon = { Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)) })
+                if (bookId.isNotEmpty() && selected.length in 2..60) AssistChip(onClick = { onLookup(selected) }, label = { Text("Кто / что это") }, leadingIcon = { Icon(Icons.Rounded.PersonSearch, null, Modifier.size(18.dp)) })
                 AssistChip(onClick = { onAskAi(selected) }, label = { Text("Спросить ИИ") }, leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(18.dp)) })
             }
 

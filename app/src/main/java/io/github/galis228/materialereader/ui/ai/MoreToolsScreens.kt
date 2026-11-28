@@ -128,7 +128,7 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
 @Composable
 private fun PlaceSheet(intel: Intel, p: IPlace, onOpenAt: (Int) -> Unit, onOpenTool: (String, String?) -> Unit, onDismiss: () -> Unit) {
     CloseableSheet(onDismiss) {
-        Text(p.name, Modifier.padding(end = 48.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(p.name, Modifier.padding(end = 0.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(p.about, Modifier.padding(top = 6.dp))
         if (p.people.isNotEmpty()) {
             Text("Кто здесь бывает", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelMedium)
@@ -212,7 +212,7 @@ private fun ThemeBars(t: ITheme, last: Int, color: Color) {
 @Composable
 private fun ThemeSheet(intel: Intel, t: ITheme, onOpenAt: (Int) -> Unit, onOpenTool: (String, String?) -> Unit, onDismiss: () -> Unit) {
     CloseableSheet(onDismiss) {
-        Text(t.name, Modifier.padding(end = 48.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(t.name, Modifier.padding(end = 0.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(if (t.motif) "Образ-мотив" else "Тема", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text(t.desc, Modifier.padding(top = 6.dp))
         Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
