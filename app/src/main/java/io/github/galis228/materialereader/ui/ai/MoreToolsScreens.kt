@@ -144,7 +144,7 @@ private fun PlaceSheet(intel: Intel, p: IPlace, onOpenAt: (Int) -> Unit, onOpenT
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { p.people.forEach { n -> AssistChip(onClick = { onDismiss(); onOpenTool("map", n) }, label = { Text(n) }, leadingIcon = { Avatar(n, groupColor(intel.people[n]?.group ?: ""), 20) }) } }
         }
         Text("Где в книге", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { p.units.sorted().take(16).forEach { u -> SuggestionChip(onClick = { intel.units.getOrNull(u)?.let { onOpenAt(it.start) } }, label = { Text(intel.units.getOrNull(u)?.title?.take(22) ?: "") }) } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { p.units.sorted().take(16).forEach { u -> SuggestionChip(onClick = { intel.units.getOrNull(u)?.let { onOpenAt(it.start) } }, label = { Text(intel.units.getOrNull(u)?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) }) } }
         if (intel.entry(p.name) != null) TextButton(onClick = { onDismiss(); onOpenTool("ref", p.name) }) { Text("Статья в справочнике") }
     }
 }
