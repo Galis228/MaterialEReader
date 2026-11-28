@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.galis228.materialereader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.11.0"
+        versionCode = 18
+        versionName = "0.11.1"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -82,6 +82,7 @@ dependencies {
     // Material 3 color utilities (scheme from a seed color: the book cover) and the XML Material 3 window theme
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
     implementation("androidx.navigation:navigation-compose:2.9.0")
     implementation("androidx.datastore:datastore-preferences:1.1.7")

@@ -82,10 +82,10 @@ fun AiSheet(
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
 
     LaunchedEffect(Unit) { label = ai.label(); online = ai.online() }
-    DisposableEffect(Unit) { onDispose { job?.cancel(); ai.cancel() } }
+    DisposableEffect(Unit) { onDispose { job?.cancel() } }
 
     fun run(head: String, make: suspend () -> Flow<String>, query: String, kind: String) {
-        job?.cancel(); ai.cancel()
+        job?.cancel()
         title = head; answer = ""; error = null; status = "Думаю…"
         job = scope.launch {
             try {
@@ -119,7 +119,7 @@ fun AiSheet(
         Column(Modifier.fillMaxWidth().heightIn(max = maxH).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (title != null) IconButton(onClick = { job?.cancel(); ai.cancel(); title = null; answer = ""; status = null; error = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
+                if (title != null) IconButton(onClick = { job?.cancel(); title = null; answer = ""; status = null; error = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
                 else Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
@@ -156,7 +156,7 @@ fun AiSheet(
                 if (answer.isNotEmpty() && !busy && bookId.isNotEmpty())
                     Text("Сохранено на странице книги в разделе «ИИ»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
-            if (busy) TextButton(onClick = { job?.cancel(); ai.cancel() }, modifier = Modifier.align(Alignment.End)) {
+            if (busy) TextButton(onClick = { job?.cancel() }, modifier = Modifier.align(Alignment.End)) {
                 Icon(Icons.Rounded.Stop, null); Text(" Остановить", fontWeight = FontWeight.Medium)
             }
         }

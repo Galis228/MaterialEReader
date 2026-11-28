@@ -132,7 +132,7 @@ class Intel(val bookId: String) {
 /** Which parts of [Intel] a task fills. */
 enum class IntelPart(val task: AiTask) { PEOPLE(AiTask.MAP), EVENTS(AiTask.TIME), PLACES(AiTask.PLACES), ENTRIES(AiTask.REF), THEMES(AiTask.THEMES), RECAP(AiTask.RECAP) }
 
-data class IntelProgress(val running: Boolean, val done: Int, val total: Int, val error: String? = null)
+data class IntelProgress(val running: Boolean, val done: Int, val total: Int, val error: String? = null, val paused: String? = null)
 
 /** Builds and keeps [Intel] for books. */
 class IntelRepo private constructor(private val ctx: Context) {
@@ -269,6 +269,9 @@ class IntelRepo private constructor(private val ctx: Context) {
         jobs[id] = scope.launch {
             val ai = Ai.get(ctx)
             try {
+                _progress.value = _progress.value + (id to IntelProgress(true, 0, 0))
+                // a foreground service keeps reading when the app is minimized or the screen is off
+                IntelService.start(ctx)
                 val book = Library.get(ctx).open(id)
                 val intel = get(id)
                 if (intel.units.isEmpty()) {
@@ -287,7 +290,9 @@ class IntelRepo private constructor(private val ctx: Context) {
                     val byModel = parts.groupBy { ai.effectiveModel(it.task).id }
                     for ((_, group) in byModel) {
                         val t0 = group.first().task
-                        val reply = ai.completeFor(t0, system(group.toSet()), prompt(intel, u, text.take(ai.budgetFor(t0)), group.toSet()), maxOut = 1800)
+                        val reply = patiently(id, done, todo.size) {
+                            ai.completeFor(t0, system(group.toSet()), prompt(intel, u, text.take(ai.budgetFor(t0)), group.toSet()), maxOut = 1800)
+                        }
                         val json = parseJson(reply) ?: continue
                         lock.withLock { merge(intel, u.index, json, text, group.toSet()) }
                     }
@@ -306,7 +311,31 @@ class IntelRepo private constructor(private val ctx: Context) {
         }
     }
 
-    fun cancel(id: String) { jobs.remove(id)?.cancel(); Ai.get(ctx).cancel() }
+    fun cancel(id: String) { jobs.remove(id)?.cancel() }
+
+    private fun foreground() = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
+    /**
+     * One request, made to survive the app going to the background: Gemini Nano only answers while the app is on screen,
+     * so then it waits for the app to come back and carries on; network hiccups get two more tries.
+     */
+    private suspend fun patiently(id: String, done: Int, total: Int, request: suspend () -> String): String {
+        var tries = 0
+        while (true) {
+            try { return request() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Throwable) {
+                if (!withContext(Dispatchers.Main) { foreground() }) {
+                    _progress.value = _progress.value + (id to IntelProgress(true, done, total, paused = "Пауза: модель работает, только когда приложение открыто. Продолжу, когда вернёшься."))
+                    while (!withContext(Dispatchers.Main) { foreground() }) kotlinx.coroutines.delay(1500)
+                    _progress.value = _progress.value + (id to IntelProgress(true, done, total))
+                    continue
+                }
+                if (++tries >= 3) throw e
+                kotlinx.coroutines.delay(2500L * tries)
+            }
+        }
+    }
 
     /** Rough price of reading the rest of the book in the cloud, in dollars (0 when everything runs on the phone). */
     suspend fun estimate(id: String, upTo: Int): Double {
