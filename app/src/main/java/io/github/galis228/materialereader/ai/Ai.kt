@@ -364,8 +364,10 @@ class Ai private constructor(private val ctx: Context) {
         set(v) { prefs.edit().putBoolean("all_offline", v).apply() }
 
     /** The model that will really run [task], with «Всё офлайн» applied. */
-    suspend fun effectiveModel(task: AiTask): ModelRef {
-        val m = modelFor(task)
+    suspend fun effectiveModel(task: AiTask): ModelRef = resolve(modelFor(task))
+
+    /** [m] with «Всё офлайн» applied. */
+    suspend fun resolve(m: ModelRef): ModelRef {
         if (!allOffline) return m
         val cloud = if (m.isAuto) online() else !m.isLocal
         if (!cloud) return m
@@ -376,8 +378,11 @@ class Ai private constructor(private val ctx: Context) {
         }
     }
 
-    suspend fun streamFor(task: AiTask, system: String, user: String, temperature: Float = 0.3f, maxOut: Int = 700): Flow<String> {
-        val m = effectiveModel(task)
+    suspend fun streamFor(task: AiTask, system: String, user: String, temperature: Float = 0.3f, maxOut: Int = 700): Flow<String> =
+        streamWith(effectiveModel(task), task, system, user, temperature, maxOut)
+
+    /** Runs on exactly [m] (already resolved), e.g. a model chosen for one book. */
+    suspend fun streamWith(m: ModelRef, task: AiTask, system: String, user: String, temperature: Float = 0.3f, maxOut: Int = 700): Flow<String> {
         return when {
             m.isAuto -> stream(system, user, temperature, maxOut)
             m.id == "nano" -> { if (!nano.available()) throw AiException("Gemini Nano недоступна. Выбери другую модель для «${task.label}» в «Модели ИИ»."); nano.generate(system, user, temperature).flowOn(Dispatchers.Default) }
@@ -389,13 +394,18 @@ class Ai private constructor(private val ctx: Context) {
             }
         }
     }
-    suspend fun completeFor(task: AiTask, system: String, user: String, maxOut: Int = 400): String {
+    suspend fun completeFor(task: AiTask, system: String, user: String, maxOut: Int = 400): String =
+        completeWith(effectiveModel(task), task, system, user, maxOut)
+    suspend fun completeWith(m: ModelRef, task: AiTask, system: String, user: String, maxOut: Int = 400): String {
         var last = ""
-        streamFor(task, system, user, 0.2f, maxOut).collect { last = it }
+        streamWith(m, task, system, user, 0.2f, maxOut).collect { last = it }
         return visibleAnswer(last).trim()
     }
+    /** The name a model goes by in the app: «Gemini Nano», a file name or the cloud model. */
+    suspend fun nameOf(m: ModelRef): String = if (m.isAuto) label() else m.name
     /** How much book text fits into one request on [task]'s model. */
-    suspend fun budgetFor(task: AiTask): Int { val m = effectiveModel(task); return when {
+    suspend fun budgetFor(task: AiTask): Int = budgetWith(effectiveModel(task))
+    suspend fun budgetWith(m: ModelRef): Int { return when {
         m.isAuto -> budgetChars(); m.id == "nano" -> 2800; m.id.startsWith("file:") -> ((settings.ctxTokens - 700) * 1.6).toInt().coerceIn(1200, 12000); else -> 40_000 } }
     suspend fun onlineFor(task: AiTask): Boolean { val m = runCatching { effectiveModel(task) }.getOrDefault(ModelRef("nano")); return if (m.isAuto) online() else !m.isLocal }
 
