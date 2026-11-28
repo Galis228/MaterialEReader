@@ -80,10 +80,13 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
     var confirmForget by remember { mutableStateOf(false) }
     var auto by remember { mutableStateOf(prefs.getBoolean("auto_$bookId", false)) }
     var cost by remember { mutableStateOf<Double?>(null) }
+    var pick by remember { mutableStateOf<String?>(null) }
+    var bookModelName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(bookId, pick) { bookModelName = repo.bookModel(bookId)?.name }
     val focus = LocalFocusManager.current
 
     val entry = bc?.entry
-    val behind = entry != null && bc.intel.readTo < entry.position + 1
+    val behind = entry != null && bc.intel.readTo < entry.position + 1 && entry.position + 1 > (bc.intel.units.firstOrNull()?.start ?: 0)
     LaunchedEffect(bookId, entry?.position, bc?.intel?.readTo) {
         if (entry != null && behind) cost = runCatching { repo.estimate(bookId, entry.position + 1) }.getOrNull()
         // reading along with you: catch up quietly when that's switched on
@@ -111,14 +114,13 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                 }
                 val known = buildString {
                     b.intel.recaps.values.sortedBy { it.unit }.forEach { append("- ").append(b.intel.units.getOrNull(it.unit)?.title).append(": ").append(it.line).append('\n') }
-                    b.intel.people.values.sortedByDescending { it.mentions }.take(25).forEach { append("* ").append(it.name).append(" — ").append(it.about).append('\n') }
+                    b.intel.people.values.filter { !it.minor }.sortedByDescending { it.mentions }.take(25).forEach { append("* ").append(it.name).append(" — ").append(it.about).append('\n') }
                 }.take(budget / 2)
                 val sys = "Ты помощник читателя книги «${b.entry.title}». Отвечай по-русски, коротко, в Markdown. Только по прочитанному: ни слова о том, что будет дальше. Если ответ дальше по книге — скажи, что это ещё впереди."
-                val sb = StringBuilder()
                 val id = System.currentTimeMillis()
+                // every chunk is the whole answer so far, not a piece to append
                 ai.streamFor(AiTask.ASK, sys, "Вопрос: $t\n\nКратко о прочитанном:\n$known\n\nПоследние страницы:\n$recent", maxOut = 700).collect {
-                    sb.append(it)
-                    answer = AiNote(id, bookId, b.entry.title, "Вопрос", t, visibleAnswer(sb.toString()), pos, b.intel.unitOf(pos)?.title ?: "", id)
+                    answer = AiNote(id, bookId, b.entry.title, "Вопрос", t, visibleAnswer(it), pos, b.intel.unitOf(pos)?.title ?: "", id)
                 }
                 answer?.let { AiHistory.get(ctx).add(it) }
                 q = ""
@@ -139,6 +141,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                         DropdownMenuItem(text = { Text("Модели ИИ") }, leadingIcon = { Icon(Icons.Rounded.Memory, null) }, onClick = { menu = false; onModels() })
                         DropdownMenuItem(text = { Text("Дочитывать вместе со мной") }, leadingIcon = { Icon(Icons.Rounded.Sync, null) },
                             trailingIcon = { Switch(auto, null) }, onClick = { auto = !auto; prefs.edit().putBoolean("auto_$bookId", auto).apply() })
+                        DropdownMenuItem(text = { Text("Перечитать начисто…") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }, onClick = { menu = false; pick = "reread" })
                         DropdownMenuItem(text = { Text("Забыть всё о книге") }, leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) }, onClick = { menu = false; confirmForget = true })
                     }
                 },
@@ -158,18 +161,39 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                     }
                 }
                 item(key = "sync") {
+                    // a trial: only the first part read, the reader is further on — show what came out and what it cost
+                    val firstEnd = intel.units.firstOrNull()?.end ?: 0
+                    val trial = !intel.isEmpty && intel.readTo <= firstEnd && bc.entry.position + 1 > firstEnd && pr?.running != true
                     AnimatedVisibility(behind || pr?.running == true || pr?.error != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                             Column(Modifier.padding(14.dp)) {
                                 if (pr?.running == true) {
-                                    Text("ИИ читает: ${pr.done} из ${pr.total} частей", fontWeight = FontWeight.SemiBold)
+                                    Text(pr.paused ?: "ИИ читает: ${pr.done} из ${pr.total} частей", fontWeight = FontWeight.SemiBold)
                                     LinearProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
                                     TextButton(onClick = { repo.cancel(bookId) }) { Text("Остановить") }
+                                } else if (trial) {
+                                    Text("Первая глава прочитана", fontWeight = FontWeight.SemiBold)
+                                    Text("${intel.people.values.count { !it.minor }} персонажей · ${intel.visibleEvents().size} событий · ${intel.places.size} мест · ${intel.entries.size} статей",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    Text("Модель: ${intel.model.ifBlank { "—" }} · стоило ${if (intel.spent == 0.0) "0 (на телефоне)" else money(intel.spent)}", style = MaterialTheme.typography.labelMedium)
+                                    Text("Загляни в плитки ниже. Нравится — читай дальше; нет — попробуй другой моделью.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
+                                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { repo.update(bookId, bc.entry.position + 1) }) { Text("Дальше до моего места") }
+                                        OutlinedButton(onClick = { pick = "trial" }) { Text("Другой моделью") }
+                                    }
+                                    cost?.let { Text(if (it == 0.0) "Дальше — бесплатно, на телефоне" else "Дальше ≈ ${money(it)}", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall) }
                                 } else {
                                     pr?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                                     Text(if (intel.isEmpty) "Пусть ИИ прочитает книгу до твоего места — появятся персонажи, хронология, пересказы и справочник." else "Ты ушёл вперёд — ИИ догонит за минуту.", style = MaterialTheme.typography.bodyMedium)
-                                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Button(onClick = { repo.update(bookId, bc.entry.position + 1) }) { Text(if (intel.isEmpty) "Прочитать до моего места" else "Догнать") }
+                                    if (intel.isEmpty) {
+                                        Text("Не уверен в модели? Сначала попробуй на одной главе — увидишь, что получится и сколько стоит.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
+                                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { scope.launch { repo.update(bookId, repo.firstPartEnd(bookId)) } }) { Text("Попробовать на главе") }
+                                            OutlinedButton(onClick = { repo.update(bookId, bc.entry.position + 1) }) { Text("Сразу до места") }
+                                        }
+                                        TextButton(onClick = { pick = "first" }) { Text("Чем читать: " + (bookModelName ?: "как в «Модели ИИ»")) }
+                                    } else Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Button(onClick = { repo.update(bookId, bc.entry.position + 1) }) { Text("Догнать") }
                                         Text("  " + (cost?.let { if (it == 0.0) "бесплатно, на телефоне" else "≈ ${money(it)}" } ?: ""), style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
@@ -233,6 +257,26 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
         }
     }
     answer?.let { n -> AnswerSheet(n, bc?.intel, streaming = asking, onOpenTool = { k, f -> answer = null; onOpenTool(k, f) }, onOpenAt = { answer = null; onOpenAt(it) }) { answer = null } }
+    pick?.let { why ->
+        ModelPickDialog(
+            title = when (why) { "reread" -> "Перечитать начисто"; "trial" -> "Попробовать другой моделью"; else -> "Чем читать эту книгу" },
+            text = when (why) {
+                "reread" -> "ИИ забудет найденное и прочитает книгу до твоего места заново. Твои исправления, заметки и свои события останутся."
+                "trial" -> "Первая глава будет прочитана заново выбранной моделью — сравни результат."
+                else -> "Модель для всех задач этой книги. Остальные книги — как в «Модели ИИ»."
+            },
+            onDismiss = { pick = null },
+        ) { m ->
+            pick = null
+            scope.launch {
+                when (why) {
+                    "reread" -> repo.reread(bookId, m, (bc?.entry?.position ?: 0) + 1)
+                    "trial" -> repo.reread(bookId, m, repo.firstPartEnd(bookId).takeIf { it > 0 } ?: ((bc?.entry?.position ?: 0) + 1))
+                    else -> { repo.setBookModel(bookId, m); bookModelName = m?.name }
+                }
+            }
+        }
+    }
     if (confirmForget) AlertDialog(onDismissRequest = { confirmForget = false }, title = { Text("Забыть всё о книге?") },
         text = { Text("Персонажи, хронология, пересказы, справочник и ответы ИИ по этой книге удалятся. Твои заметки к тексту останутся.") },
         confirmButton = { TextButton(onClick = { repo.forget(bookId); AiHistory.get(ctx).removeBook(bookId); confirmForget = false }) { Text("Забыть") } },
@@ -240,7 +284,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
 }
 
 private fun preview(i: Intel, key: String): String = when (key) {
-    "map" -> i.people.values.sortedByDescending { it.mentions }.take(3).joinToString { it.name.substringBefore(' ') }.ifEmpty { "кто есть кто" }
+    "map" -> i.people.values.filter { !it.minor }.sortedByDescending { it.mentions }.take(3).joinToString { it.name.substringBefore(' ') }.ifEmpty { "кто есть кто" }
     "time" -> i.visibleEvents().maxByOrNull { it.unit * 1000 + it.imp }?.title ?: "события по порядку"
     "recap" -> i.recaps.maxByOrNull { it.key }?.value?.line ?: "главы и куски"
     "ref" -> if (i.entries.isEmpty()) "места, понятия, слова" else "${i.entries.size} статей"
@@ -314,4 +358,23 @@ private fun AnswerSheet(n: AiNote, intel: Intel?, streaming: Boolean, onOpenTool
             }
         }
     }
+}
+
+/** Picks a model for one book: any of the phone's models or the cloud ones, or «как в Модели ИИ» (null). */
+@Composable
+private fun ModelPickDialog(title: String, text: String, onDismiss: () -> Unit, onPick: (io.github.galis228.materialereader.ai.ModelRef?) -> Unit) {
+    val ctx = LocalContext.current
+    val choices by produceState(emptyList<io.github.galis228.materialereader.ai.ModelRef>()) { value = Ai.get(ctx).choices() }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            ListItem(headlineContent = { Text("Как в «Модели ИИ»") }, supportingContent = { Text("своя модель для каждой задачи") }, modifier = Modifier.clickable { onPick(null) })
+            choices.filter { !it.isAuto }.forEach { m ->
+                val price = if (m.isLocal) "бесплатно, на телефоне" else IntelRepo.price(m.id.substringAfter(':')).let { (i, o) -> "облако · $$i / $$o за 1 млн токенов" }
+                ListItem(headlineContent = { Text(m.name) }, supportingContent = { Text(price) },
+                    leadingContent = { Icon(if (m.isLocal) Icons.Rounded.PhoneAndroid else Icons.Rounded.Cloud, null) }, modifier = Modifier.clickable { onPick(m) })
+            }
+        }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }

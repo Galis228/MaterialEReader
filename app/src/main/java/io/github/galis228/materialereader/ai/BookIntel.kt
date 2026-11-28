@@ -212,6 +212,8 @@ class IntelRepo private constructor(private val ctx: Context) {
     suspend fun edit(id: String, change: (Intel) -> Unit) { val i = get(id); lock.withLock { change(i) }; save(i) }
 
     suspend fun save(i: Intel) = withContext(Dispatchers.IO) {
+        // a stale copy (the book was re-read or forgotten meanwhile) must not overwrite the current one
+        cache[i.bookId]?.let { if (it !== i) return@withContext }
         i.updatedAt = System.currentTimeMillis()
         val text = lock.withLock { i.toJson().toString() }
         fileLock.withLock {
@@ -223,7 +225,7 @@ class IntelRepo private constructor(private val ctx: Context) {
     }
 
     fun forget(id: String) {
-        jobs.remove(id)?.cancel(); cache.remove(id)
+        jobs.remove(id)?.cancel(); cache[id] = Intel(id) // an empty one, so a stopping job cannot write the old data back
         dir.listFiles()?.filter { it.name.startsWith("$id.") }?.forEach { it.delete() }
         _progress.value = _progress.value - id
         _version.value++

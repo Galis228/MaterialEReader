@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.galis228.materialereader.ai.Ai
@@ -64,6 +66,7 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
     val bc = rememberBookCtx(bookId)
     var hero by rememberSaveable { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(focus) }
+    var fix by remember { mutableStateOf<String?>(null) }
     ToolScaffold("Карта мест", bc?.let { "«${it.entry.title}» · ${it.intel.places.size} мест" } ?: "", "tool-places", onBack) {
         if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@ToolScaffold }
         val intel = bc.intel
@@ -75,51 +78,56 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
             items(heroes) { h -> FilterChip(hero == h, { hero = if (hero == h) null else h }, label = { Text("Путь: ${h.substringBefore(' ')}") }, leadingIcon = { Avatar(h, groupColor(intel.people[h]?.group ?: ""), 18) }) }
         }
         val places = remember(intel) { intel.places.values.sortedBy { it.units.minOrNull() ?: 0 } }
-        // a winding layout in order of first appearance, so the map reads like the book
-        val pos = remember(places) {
-            places.mapIndexed { i, p -> val row = i / 3; val col = if (row % 2 == 0) i % 3 else 2 - i % 3
-                p.name to Offset(.18f + col * .32f + (if (i % 2 == 0) .03f else -.03f), .12f + row * .22f) }.toMap()
-        }
         val route = remember(hero, places) { hero?.let { h -> places.filter { h in it.people }.sortedBy { p -> p.units.minOrNull() ?: 0 }.map { it.name } } }
         val maxU = places.maxOfOrNull { it.units.size }?.coerceAtLeast(1) ?: 1
+        // the main places (where much happens) stand out; the rest are smaller and paler
+        val mainCut = places.map { it.units.size }.sortedDescending().getOrElse(maxOf(0, places.size / 4)) { 1 }
         val measurer = rememberTextMeasurer()
-        val cs = MaterialTheme.colorScheme
-        var zoom by remember { mutableFloatStateOf(1f) }
-        var pan by remember { mutableStateOf(Offset.Zero) }
-        val rows = (places.size + 2) / 3
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
-            Canvas(Modifier.fillMaxSize().background(Color(0xFFF3EBDD))
-                .pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(.6f, 3f); pan += p } }
-                .pointerInput(pos, zoom, pan) {
-                    detectTapGestures { tap ->
-                        val h = maxOf(size.height.toFloat(), rows * .22f * size.width * 1.1f)
-                        pos.entries.minByOrNull { (_, o) -> (Offset(o.x * size.width, o.y * h / (rows * .22f + .12f) * .9f) * zoom + pan - tap).getDistance() }
-                            ?.takeIf { (_, o) -> (Offset(o.x * size.width, o.y * h / (rows * .22f + .12f) * .9f) * zoom + pan - tap).getDistance() < 40.dp.toPx() }
-                            ?.let { open = it.key }
-                    }
+        val ink = Color(0xFF3E2C10)
+        val rowH = 118.dp
+        val rows = (places.size + 1) / 2
+        Text("Схема, а не география: места в порядке появления. Долгое нажатие — исправить.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFFF3EBDD)).verticalScroll(rememberScrollState())) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(rowH * rows + 40.dp)) {
+                val w = constraints.maxWidth.toFloat()
+                val dens = androidx.compose.ui.platform.LocalDensity.current.density
+                // two columns, winding like a road: left-right, right-left
+                fun at(i: Int): Offset { val row = i / 2; val col = if (row % 2 == 0) i % 2 else 1 - i % 2; return Offset(w * (if (col == 0) .27f else .73f), (rowH.value * row + 60f) * dens) }
+                Canvas(Modifier.fillMaxSize().pointerInput(places) {
+                    detectTapGestures(
+                        onLongPress = { tap -> places.indices.minByOrNull { (at(it) - tap).getDistance() }?.takeIf { (at(it) - tap).getDistance() < 60.dp.toPx() }?.let { fix = places[it].name } },
+                        onTap = { tap -> places.indices.minByOrNull { (at(it) - tap).getDistance() }?.takeIf { (at(it) - tap).getDistance() < 60.dp.toPx() }?.let { open = places[it].name } },
+                    )
                 }) {
-                val h = maxOf(size.height, rows * .22f * size.width * 1.1f)
-                fun at(n: String) = pos[n]!!.let { Offset(it.x * size.width, it.y * h / (rows * .22f + .12f) * .9f) * zoom + pan }
-                // the road between places in reading order
-                val road = Path().apply { places.forEachIndexed { i, p -> val o = at(p.name); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
-                drawPath(road, Color(0xFFCDBFA6), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
-                route?.zipWithNext()?.forEach { (a, b) -> drawLine(groupColor(intel.people[hero]?.group ?: ""), at(a), at(b), 5.dp.toPx(), alpha = .85f) }
-                places.forEach { p ->
-                    val o = at(p.name)
-                    val r = (12 + 18f * p.units.size / maxU).dp.toPx() * zoom.coerceIn(.8f, 1.4f)
-                    val on = route == null || p.name in route
-                    drawCircle(Color(0xFF8D5A00).copy(alpha = if (on) .2f else .06f), r + 6.dp.toPx(), o)
-                    drawCircle(if (on) Color(0xFF8D5A00) else Color(0xFFBCAA8A), r, o)
-                    route?.indexOf(p.name)?.takeIf { it >= 0 }?.let { i ->
-                        val tl = measurer.measure("${i + 1}", TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)); drawText(tl, topLeft = o - Offset(tl.size.width / 2f, tl.size.height / 2f))
+                    val road = Path().apply { places.indices.forEach { i -> val o = at(i); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
+                    drawPath(road, Color(0xFFCDBFA6), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
+                    route?.zipWithNext()?.forEach { (a, b) ->
+                        val ia = places.indexOfFirst { it.name == a }; val ib = places.indexOfFirst { it.name == b }
+                        if (ia >= 0 && ib >= 0) drawLine(groupColor(intel.people[hero]?.group ?: ""), at(ia), at(ib), 5.dp.toPx(), alpha = .85f)
                     }
-                    val nl = measurer.measure(p.name, TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, color = Color(0xFF3E2C10).copy(alpha = if (on) 1f else .4f)))
-                    drawText(nl, topLeft = Offset(o.x - nl.size.width / 2f, o.y + r + 3.dp.toPx()))
+                    places.forEachIndexed { i, p ->
+                        val o = at(i)
+                        val main = p.units.size >= mainCut
+                        val on = route == null || p.name in route
+                        val rad = ((if (main) 16f else 9f) + 12f * p.units.size / maxU).dp.toPx()
+                        val col = if (main) Color(0xFF8D5A00) else Color(0xFFB8935A)
+                        drawCircle(col.copy(alpha = if (on) .22f else .06f), rad + 6.dp.toPx(), o)
+                        drawCircle(if (on) col else Color(0xFFD8CBB3), rad, o)
+                        route?.indexOf(p.name)?.takeIf { it >= 0 }?.let { k ->
+                            val tl = measurer.measure("${k + 1}", TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)); drawText(tl, topLeft = o - Offset(tl.size.width / 2f, tl.size.height / 2f))
+                        }
+                        // the name wraps within its half of the width, so neighbours never overlap
+                        val tl = measurer.measure(IntelRulesCap(p.name), TextStyle(fontSize = if (main) 13.sp else 11.sp, fontFamily = FontFamily.Serif,
+                            fontWeight = if (main) FontWeight.Bold else FontWeight.Normal, color = ink.copy(alpha = if (on) 1f else .4f), textAlign = TextAlign.Center),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, constraints = androidx.compose.ui.unit.Constraints(maxWidth = (w * .44f).toInt()))
+                        drawText(tl, topLeft = Offset((o.x - tl.size.width / 2f).coerceIn(4f, w - tl.size.width - 4f), o.y + rad + 4.dp.toPx()))
+                    }
                 }
             }
-            Text("Схема, не география: места в порядке появления", Modifier.align(Alignment.BottomStart).padding(10.dp), style = MaterialTheme.typography.labelSmall, color = Color(0xFF6B5A3A))
         }
         Spacer(Modifier.height(12.dp))
+        fix?.let { n -> PlaceFixSheet(bookId, intel, n) { fix = null } }
         open?.let { n -> intel.place(n)?.let { p -> PlaceSheet(intel, p, onOpenAt, onOpenTool) { open = null } } }
     }
 }
@@ -128,7 +136,8 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
 @Composable
 private fun PlaceSheet(intel: Intel, p: IPlace, onOpenAt: (Int) -> Unit, onOpenTool: (String, String?) -> Unit, onDismiss: () -> Unit) {
     CloseableSheet(onDismiss) {
-        Text(p.name, Modifier.padding(end = 0.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(IntelRulesCap(p.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (p.aliases.isNotEmpty()) Text("Ещё: " + p.aliases.take(4).joinToString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(p.about, Modifier.padding(top = 6.dp))
         if (p.people.isNotEmpty()) {
             Text("Кто здесь бывает", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelMedium)
@@ -177,16 +186,25 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
             }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(intel.themes.values.filter { it.motif == motifs }.sortedByDescending { it.weight.values.sum() }, key = { it.name }) { t ->
+            val shownThemes = intel.themes.values.filter { it.motif == motifs }.sortedByDescending { it.weight.values.sum() }
+            if (shownThemes.isEmpty()) item {
+                Text(if (motifs) "Повторяющихся образов (предметов, символов) пока не найдено." else "Тем пока не найдено — они появятся по мере чтения.",
+                    Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(shownThemes, key = { it.name }) { t ->
                 val sel = compare.indexOf(t.name)
                 OutlinedCard(onClick = { open = t.name }, Modifier.fillMaxWidth().animateItem(), border = BorderStroke(if (sel >= 0) 2.dp else 1.dp, if (sel >= 0) colors[sel] else MaterialTheme.colorScheme.outlineVariant)) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(t.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(IntelRulesCap(t.name), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                             TextButton(onClick = { compare = if (sel >= 0) compare - t.name else (compare + t.name).takeLast(2) }) { Text(if (sel >= 0) "Убрать" else "Сравнить") }
                         }
                         Text(t.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        ThemeBars(t, last, MaterialTheme.colorScheme.primary)
+                        ThemeBars(t, last, if (sel >= 0) colors[sel] else MaterialTheme.colorScheme.primary)
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(intel.units.firstOrNull()?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(intel.units.getOrNull(last)?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -212,18 +230,25 @@ private fun ThemeBars(t: ITheme, last: Int, color: Color) {
 @Composable
 private fun ThemeSheet(intel: Intel, t: ITheme, onOpenAt: (Int) -> Unit, onOpenTool: (String, String?) -> Unit, onDismiss: () -> Unit) {
     CloseableSheet(onDismiss) {
-        Text(t.name, Modifier.padding(end = 0.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(IntelRulesCap(t.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(if (t.motif) "Образ-мотив" else "Тема", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text(t.desc, Modifier.padding(top = 6.dp))
-        Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            t.moments.sortedBy { it.first }.forEach { (u, s) ->
+        Text("Где звучит", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelLarge)
+        Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            t.moments.sortedBy { it.first }.forEach { (u, m) ->
                 Surface(onClick = { intel.units.getOrNull(u)?.let { onOpenAt(it.start) } }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(10.dp)) { Text(intel.units.getOrNull(u)?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary); Text(s, style = MaterialTheme.typography.bodyMedium) }
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(intel.units.getOrNull(u)?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(IntelRulesCap(m), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, "К месту в книге", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
-        if (t.people.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            t.people.forEach { n -> AssistChip(onClick = { onDismiss(); onOpenTool("map", n) }, label = { Text(n) }) }
+        if (t.people.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            t.people.filter { intel.people[it]?.minor != true }.forEach { n -> AssistChip(onClick = { onDismiss(); onOpenTool("map", n) }, label = { Text(n) }, leadingIcon = { Avatar(n, groupColor(intel.people[n]?.group ?: ""), 20) }) }
         }
     }
 }
@@ -368,3 +393,5 @@ fun SimilarScreen(bookId: String, onBack: () -> Unit, onFind: (String) -> Unit) 
         }
     }
 }
+
+internal fun IntelRulesCap(s: String) = io.github.galis228.materialereader.ai.IntelRules.cap(s)

@@ -11,8 +11,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -70,7 +73,7 @@ fun toast(ctx: android.content.Context, msg: String) = Toast.makeText(ctx, msg, 
 
 /** The family/side color: the same group always gets the same color. */
 private val palette = listOf(0xFFB3261E, 0xFF1E5AA8, 0xFF7B4BA0, 0xFF2E7D32, 0xFF8D5A00, 0xFF00796B, 0xFFC2185B, 0xFF5B6300, 0xFF3F51B5, 0xFF6D4C41)
-fun groupColor(group: String): Color = if (group.isBlank()) Color(0xFF6750A4) else Color(palette[Math.floorMod(group.lowercase().hashCode(), palette.size)])
+fun groupColor(group: String): Color = if (group.isBlank()) Color(0xFF7A7287) else Color(palette[Math.floorMod(group.lowercase().hashCode(), palette.size)])
 fun initials(n: String) = n.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }
 
 @Composable
@@ -109,22 +112,138 @@ fun CloseableSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() ->
  * "As of" slider over the book's parts, up to where it's been read: no further, no spoilers.
  * [value] and the result are unit indexes.
  */
+/**
+ * «На момент»: the part of the book a tool shows. A smooth slider (no row of dots), the part's title above it;
+ * the pencil renames the part when its title is unhelpful.
+ */
 @Composable
-fun MomentSlider(intel: Intel, value: Int, onChange: (Int) -> Unit, label: String = "Момент") {
+fun MomentSlider(intel: Intel, value: Int, onChange: (Int) -> Unit, label: String = "На момент") {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val units = intel.units
     val last = units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)
     if (units.isEmpty()) return
+    var rename by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("$label: ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(units.getOrNull(value)?.title?.take(32) ?: "", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-            if (value == last) Text(" · ты здесь", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(units.getOrNull(value)?.title ?: "", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+            if (value == last) Text(" · ты здесь", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            IconButton(onClick = { rename = true }, Modifier.size(32.dp)) { Icon(Icons.Rounded.Edit, "Переименовать часть", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt().coerceIn(0, last)) }, valueRange = 0f..maxOf(1, last).toFloat(),
-                steps = (last - 1).coerceIn(0, 200), modifier = Modifier.weight(1f), enabled = last > 0)
+            if (last > 0) Slider(value = value.toFloat(), onValueChange = { v -> (v + .5f).toInt().coerceIn(0, last).let { if (it != value) onChange(it) } },
+                valueRange = 0f..last.toFloat(), modifier = Modifier.weight(1f))
+            else Text("Пока прочитана одна часть", Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (last < units.size - 1) Icon(Icons.Rounded.Lock, "Дальше не прочитано", Modifier.padding(start = 6.dp).size(18.dp), tint = MaterialTheme.colorScheme.outline)
         }
+    }
+    if (rename) {
+        var t by remember { mutableStateOf(units.getOrNull(value)?.title ?: "") }
+        AlertDialog(onDismissRequest = { rename = false }, title = { Text("Название части") },
+            text = { OutlinedTextField(t, { t = it }, singleLine = true, placeholder = { Text("Например, «Глава 3. Флоренция»") }) },
+            confirmButton = { TextButton(onClick = { scope.launch { IntelRepo.get(ctx).renameUnit(intel.bookId, value, t) }; rename = false }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { rename = false }) { Text("Отмена") } })
+    }
+}
+
+/** How [viewer] sees the other end of a tie: «Джованни Аудиторе» — «отец». */
+fun seen(intel: Intel, r: io.github.galis228.materialereader.ai.IRel, viewer: String): Pair<String, String> =
+    io.github.galis228.materialereader.ai.IntelRules.seen(r, viewer) { n -> intel.people[n]?.sex ?: "" }
+
+/** The ties of [name] at a moment, one line per other person: «Джованни — отец · Клаудия — сестра». */
+fun tiesOf(intel: Intel, name: String, rels: List<io.github.galis228.materialereader.ai.IRel>): List<Pair<String, String>> =
+    rels.filter { it.a == name || it.b == name }.map { seen(intel, it, name) }.groupBy { it.first }
+        .map { (other, ws) -> other to ws.map { it.second }.distinct().joinToString(", ") }
+
+/**
+ * Fixing what the AI got wrong about a person, by a long press anywhere a person is shown:
+ * the same as someone else, not a person, rename, family, episodic. The AI follows these from then on.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PersonFixSheet(bookId: String, intel: Intel, name: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { IntelRepo.get(ctx) }
+    val p = intel.people[name] ?: return
+    var mode by remember { mutableStateOf("") }
+    CloseableSheet(onDismiss) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(p.name, groupColor(p.group), 40)
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("ИИ ошибся? Исправь — он запомнит", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        when (mode) {
+            "same" -> {
+                var q by remember { mutableStateOf("") }
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text("Кто это на самом деле?") }, singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) })
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    intel.people.values.filter { it.name != name && (q.isBlank() || it.name.contains(q, true) || it.aliases.any { a -> a.contains(q, true) }) }
+                        .sortedByDescending { it.mentions }.take(30).forEach { o ->
+                            ListItem(headlineContent = { Text(o.name) }, supportingContent = { Text(o.about, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingContent = { Avatar(o.name, groupColor(o.group), 32) },
+                                modifier = Modifier.clickable { scope.launch { repo.samePerson(bookId, name, o.name) }; onDismiss() })
+                        }
+                }
+            }
+            "rename" -> {
+                var t by remember { mutableStateOf(name) }
+                OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Имя") })
+                Button(onClick = { scope.launch { repo.renamePerson(bookId, name, t) }; onDismiss() }, Modifier.padding(top = 8.dp)) { Text("Сохранить") }
+            }
+            "family" -> {
+                var t by remember { mutableStateOf(p.group) }
+                OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Семья или сторона") }, placeholder = { Text("пусто — без семьи") })
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    intel.families.forEach { f -> SuggestionChip(onClick = { t = f }, label = { Text(f) }, icon = { Box(Modifier.size(10.dp).clip(CircleShape).background(groupColor(f))) }) }
+                }
+                Button(onClick = { scope.launch { repo.setFamily(bookId, name, t) }; onDismiss() }, Modifier.padding(top = 8.dp)) { Text("Сохранить") }
+            }
+            else -> {
+                ListItem(headlineContent = { Text("Это тот же, что…") }, supportingContent = { Text("Склеить с другим персонажем") }, leadingContent = { Icon(Icons.Rounded.MergeType, null) }, modifier = Modifier.clickable { mode = "same" })
+                ListItem(headlineContent = { Text("Переименовать") }, leadingContent = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.clickable { mode = "rename" })
+                ListItem(headlineContent = { Text("Семья или сторона") }, supportingContent = { Text(p.group.ifBlank { "не указана" }) }, leadingContent = { Icon(Icons.Rounded.Groups, null) }, modifier = Modifier.clickable { mode = "family" })
+                ListItem(headlineContent = { Text(if (p.minor) "Не эпизодический" else "Эпизодический") }, supportingContent = { Text(if (p.minor) "Показывать среди всех" else "Свернуть в «Эпизодические»") },
+                    leadingContent = { Icon(Icons.Rounded.VisibilityOff, null) }, modifier = Modifier.clickable { scope.launch { repo.setMinor(bookId, name, !p.minor) }; onDismiss() })
+                ListItem(headlineContent = { Text("Не персонаж", color = MaterialTheme.colorScheme.error) }, supportingContent = { Text("Убрать и больше не добавлять") },
+                    leadingContent = { Icon(Icons.Rounded.PersonOff, null, tint = MaterialTheme.colorScheme.error) }, modifier = Modifier.clickable { scope.launch { repo.notPerson(bookId, name) }; onDismiss() })
+            }
+        }
+    }
+}
+
+/** The same for a place: the same as another place, or not a place at all. */
+@Composable
+fun PlaceFixSheet(bookId: String, intel: Intel, name: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { IntelRepo.get(ctx) }
+    var same by remember { mutableStateOf(false) }
+    CloseableSheet(onDismiss) {
+        Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("ИИ ошибся? Исправь — он запомнит", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (same) Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            intel.places.values.filter { it.name != name }.sortedByDescending { it.units.size }.forEach { o ->
+                ListItem(headlineContent = { Text(o.name) }, modifier = Modifier.clickable { scope.launch { repo.samePlace(bookId, name, o.name) }; onDismiss() })
+            }
+        } else {
+            ListItem(headlineContent = { Text("Это то же место, что…") }, leadingContent = { Icon(Icons.Rounded.MergeType, null) }, modifier = Modifier.clickable { same = true })
+            ListItem(headlineContent = { Text("Не место", color = MaterialTheme.colorScheme.error) }, supportingContent = { Text("Убрать и больше не добавлять") },
+                leadingContent = { Icon(Icons.Rounded.WrongLocation, null, tint = MaterialTheme.colorScheme.error) }, modifier = Modifier.clickable { scope.launch { repo.notPlace(bookId, name) }; onDismiss() })
+        }
+    }
+}
+
+/** A thin progress line without the stop dot and gaps of the Material bar. */
+@Composable
+fun ThinBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(color.copy(alpha = .18f))) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).fillMaxHeight().background(color))
     }
 }
 
@@ -145,7 +264,9 @@ fun IntelEmpty(bookId: String, text: String) {
             }
             else -> {
                 pr?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                val scope = rememberCoroutineScope()
                 Button(onClick = { repo.update(bookId, (entry?.position ?: 0) + 1) }) { Text("Прочитать книгу до моего места") }
+                OutlinedButton(onClick = { scope.launch { repo.update(bookId, repo.firstPartEnd(bookId)) } }) { Text("Сначала попробовать на одной главе") }
             }
         }
     }

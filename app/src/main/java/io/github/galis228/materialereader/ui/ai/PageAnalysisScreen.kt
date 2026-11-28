@@ -69,8 +69,7 @@ fun PageAnalysisScreen(bookId: String, from: Int, to: Int, mode0: String?, onBac
         job = scope.launch {
             try {
                 val task = if (m == "words") AiTask.WORDS else AiTask.PAGE
-                val sb = StringBuilder()
-                ai.streamFor(task, sys, prompt(m, t.take(ai.budgetFor(task)), d), maxOut = if (d) 1100 else 600).collect { sb.append(it); answers[key] = visibleAnswer(sb.toString()) }
+                ai.streamFor(task, sys, prompt(m, t.take(ai.budgetFor(task)), d), maxOut = if (d) 1100 else 600).collect { answers[key] = visibleAnswer(it) }
             } catch (e: CancellationException) { answers.remove(key); throw e }
             catch (e: Exception) { error = e.message ?: "Ошибка"; answers.remove(key) }
             finally { if (busy == key) busy = null }
@@ -123,9 +122,8 @@ private fun SentenceSheet(s: String, sys: String, onDismiss: () -> Unit) {
     var out by remember(s) { mutableStateOf("") }
     LaunchedEffect(s) {
         runCatching {
-            val sb = StringBuilder()
             Ai.get(ctx).streamFor(AiTask.PAGE, sys, "Объясни это предложение: смысл, трудные слова, к чему оно в сцене. Коротко.\n\n$s", maxOut = 400)
-                .collect { sb.append(it); out = visibleAnswer(sb.toString()) }
+                .collect { out = visibleAnswer(it) }
         }.onFailure { if (it is CancellationException) throw it; out = it.message ?: "Ошибка" }
     }
     CloseableSheet(onDismiss) {

@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +72,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
     var expanded by remember { mutableStateOf(setOf<Int>()) }
     var awayClosed by rememberSaveable { mutableStateOf(false) }
     val lastSeen = remember(bookId) { prefs.getInt("time_$bookId", -1) }
-    ToolScaffold("Хронология", bc?.let { "«${it.entry.title}» · ${it.intel.visibleEvents().size} событий" } ?: "", "tool-time", onBack, actions = {
+    ToolScaffold("Хронология", bc?.let { "${it.intel.visibleEvents().size} событий · «${it.entry.title}»" } ?: "", "tool-time", onBack, actions = {
         IconButton(onClick = { searching = !searching; if (!searching) search = "" }) { Icon(Icons.Rounded.Search, "Поиск") }
         IconButton(onClick = { worldOrder = !worldOrder; toast(ctx, if (worldOrder) "По годам: воспоминания встают на своё место" else "Как в книге") }) {
             Icon(Icons.Rounded.SwapVert, "Порядок", tint = if (worldOrder) MaterialTheme.colorScheme.primary else LocalContentColor.current)
@@ -132,7 +133,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
                         }
                     }
                     val big = evs.filter { it.imp >= minImp || it.pinned || it.mine || search.isNotBlank() || gi in expanded }
-                    items(big, key = { it.id }) { e -> EventRow(e, e.unit > lastSeen && lastSeen >= 0, Modifier.animateItem()) { open = e } }
+                    items(big, key = { it.id }) { e -> EventRow(e, e.unit > lastSeen && lastSeen >= 0, Modifier.animateItem(), { n -> groupColor(intel.people[n]?.group ?: "") }) { open = e } }
                     val small = evs.size - big.size
                     if (small > 0) item(key = "more$gi") {
                         OutlinedButton(onClick = { expanded = expanded + gi }, Modifier.fillMaxWidth().padding(56.dp, 2.dp, 16.dp, 6.dp)) { Text("ещё $small — мелкие события") }
@@ -144,11 +145,13 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
                     }
                 }
             }
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                ExtendedFloatingActionButton(onClick = { adding = true }, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Своё событие") })
-                Spacer(Modifier.weight(1f))
-                SingleChoiceSegmentedButtonRow {
-                    listOf("Главное", "Важное", "Всё").forEachIndexed { i, l -> SegmentedButton(density == i + 1, { density = i + 1; expanded = emptySet() }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l, style = MaterialTheme.typography.labelSmall) } }
+            // a solid bar under the controls, so the list never shows through them
+            Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalIconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, "Своё событие") }
+                    SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                        listOf("Главное", "Важное", "Всё").forEachIndexed { i, l -> SegmentedButton(density == i + 1, { density = i + 1; expanded = emptySet() }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l, maxLines = 1) } }
+                    }
                 }
             }
         }
@@ -210,7 +213,7 @@ internal fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
     this.then(Modifier.clickable(interactionSource = null, indication = null, onClick = onClick))
 
 @Composable
-private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, colorOf: (String) -> Color, onClick: () -> Unit) {
     val k = kind(e.type)
     val dot = listOf(0, 18, 26, 34)[e.imp]
     Row(modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp), verticalAlignment = Alignment.Top) {
@@ -223,7 +226,7 @@ private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, onClick: () 
                 Text(e.title, style = if (e.imp == 3) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium, fontWeight = if (e.imp >= 2) FontWeight.SemiBold else FontWeight.Normal)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (e.date.isNotBlank()) Text(e.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    e.people.take(4).forEach { Avatar(it, Color(0xFF79747E), 16) }
+                    e.people.take(4).forEach { Avatar(it, colorOf(it), 18) }
                     if (fresh) Badge(containerColor = Color(0xFFE8710A)) { Text("новое") }
                     if (e.mine) Badge(containerColor = Color(0xFF00796B)) { Text("моё") }
                     if (e.pinned) Text("★", color = Color(0xFFB08800))
@@ -233,46 +236,75 @@ private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, onClick: () 
     }
 }
 
+/**
+ * «Дорожки героев»: one line per hero who has events here, a column per event with its short title on top,
+ * dots where the hero takes part. Tap a column for the event.
+ */
 @Composable
 private fun ColumnScope.Lanes(intel: Intel, list: List<IEvent>, onOpen: (IEvent) -> Unit) {
-    val counts = list.flatMap { it.people }.groupingBy { it }.eachCount()
+    val counts = list.flatMap { it.people }.filter { intel.people[it]?.minor != true }.groupingBy { it }.eachCount()
     val people = counts.entries.sortedByDescending { it.value }.map { it.key }.take(10)
+    // only events with at least one of the shown heroes
+    val cols = list.filter { e -> e.people.any { it in people } }
     val measurer = rememberTextMeasurer()
     val cs = MaterialTheme.colorScheme
     var zoom by remember { mutableFloatStateOf(1f) }
-    val step = (58 * zoom).dp
-    val laneH = 46.dp
-    Row(Modifier.weight(1f)) {
-        Column(Modifier.width(120.dp).verticalScroll(rememberScrollState()).padding(top = 30.dp)) {
-            people.forEach { p -> Row(Modifier.height(laneH), verticalAlignment = Alignment.CenterVertically) { Avatar(p, groupColor(intel.people[p]?.group ?: ""), 22); Text(" $p · ${counts[p]}", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+    val step = (64 * zoom).dp
+    val laneH = 48.dp
+    val head = 96.dp
+    if (people.isEmpty()) { Text("Здесь пока нет событий с героями", Modifier.padding(16.dp), color = cs.onSurfaceVariant); return }
+    val vScroll = rememberScrollState()
+    Row(Modifier.weight(1f).verticalScroll(vScroll)) {
+        Column(Modifier.width(104.dp).padding(top = head)) {
+            people.forEach { p ->
+                Row(Modifier.height(laneH).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p, groupColor(intel.people[p]?.group ?: ""), 24)
+                    Column(Modifier.padding(start = 6.dp)) {
+                        Text(p.substringBefore(' '), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${counts[p]} соб.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                }
+            }
         }
         Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-            val w = step * list.size + 40.dp
-            Canvas(Modifier.width(w).height(laneH * people.size + 40.dp).pointerInput(list, zoom) {
+            val pad = 16.dp
+            Canvas(Modifier.width(step * cols.size + pad * 2).height(head + laneH * people.size).pointerInput(cols, zoom) {
                 detectTapGestures { tap ->
-                    val i = ((tap.x - 20.dp.toPx()) / step.toPx()).toInt()
-                    list.getOrNull(i)?.let(onOpen)
+                    val i = ((tap.x - pad.toPx()) / step.toPx()).toInt()
+                    if (tap.x >= pad.toPx()) cols.getOrNull(i)?.let(onOpen)
                 }
             }) {
-                val y = { p: String -> 30.dp.toPx() + people.indexOf(p) * laneH.toPx() + laneH.toPx() / 2 }
+                val y = { p: String -> head.toPx() + people.indexOf(p) * laneH.toPx() + laneH.toPx() / 2 }
                 people.forEach { p -> drawLine(groupColor(intel.people[p]?.group ?: "").copy(alpha = .35f), Offset(0f, y(p)), Offset(size.width, y(p)), 3.dp.toPx()) }
                 var lastG = ""
-                list.forEachIndexed { i, e ->
-                    val x = 20.dp.toPx() + i * step.toPx() + step.toPx() / 2
-                    val g = intel.units.getOrNull(e.unit)?.title?.take(14) ?: ""
-                    if (g != lastG) { lastG = g; drawText(measurer.measure(g, TextStyle(fontSize = 10.sp, color = cs.primary, fontWeight = FontWeight.Bold)), topLeft = Offset(x - step.toPx() / 2, 4.dp.toPx())) }
+                cols.forEachIndexed { i, e ->
+                    val x = pad.toPx() + i * step.toPx() + step.toPx() / 2
+                    val g = intel.units.getOrNull(e.unit)?.title ?: ""
+                    if (g != lastG) {
+                        lastG = g
+                        drawLine(cs.outlineVariant, Offset(x - step.toPx() / 2, 0f), Offset(x - step.toPx() / 2, size.height), 1.dp.toPx())
+                        val tl = measurer.measure(g, TextStyle(fontSize = 10.sp, color = cs.primary, fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            constraints = androidx.compose.ui.unit.Constraints(maxWidth = (step.toPx() * 4).toInt()))
+                        drawText(tl, topLeft = Offset(x - step.toPx() / 2 + 4.dp.toPx(), 2.dp.toPx()))
+                    }
+                    // the event's short title, slanted so long ones fit
+                    val short = e.title.split(' ').take(4).joinToString(" ").let { if (it.length > 22) it.take(21) + "…" else it }
+                    val tl = measurer.measure(short, TextStyle(fontSize = 10.sp, color = cs.onSurface))
+                    rotate(-50f, pivot = Offset(x, head.toPx() - 6.dp.toPx())) { drawText(tl, topLeft = Offset(x, head.toPx() - 6.dp.toPx() - tl.size.height / 2f)) }
                     val ys = e.people.filter { it in people }.map(y)
                     if (ys.size > 1) drawLine(kind(e.type).second.copy(alpha = .7f), Offset(x, ys.min()), Offset(x, ys.max()), 3.dp.toPx())
-                    val r = listOf(0, 6, 9, 13)[e.imp].dp.toPx()
-                    ys.forEach { yy -> drawCircle(kind(e.type).second, r, Offset(x, yy)); drawCircle(Color.White, r, Offset(x, yy), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())) }
+                    val r = listOf(0, 7, 10, 13)[e.imp].dp.toPx()
+                    ys.forEach { yy -> drawCircle(kind(e.type).second, r, Offset(x, yy)); drawCircle(cs.surface, r, Offset(x, yy), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())) }
                 }
             }
         }
     }
-    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalIconButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Icon(Icons.Rounded.Remove, "Отдалить") }
-        FilledTonalIconButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(2f) }) { Icon(Icons.Rounded.Add, "Приблизить") }
-        Text("Тап по столбцу — событие", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelSmall)
+    Surface(color = cs.surfaceContainer, tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalIconButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.6f) }) { Icon(Icons.Rounded.Remove, "Отдалить") }
+            FilledTonalIconButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(2f) }) { Icon(Icons.Rounded.Add, "Приблизить") }
+            Text("Тап по столбцу — событие. Цвет точки — тип события, как в фильтрах.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        }
     }
 }
 
