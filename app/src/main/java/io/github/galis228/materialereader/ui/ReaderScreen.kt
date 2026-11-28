@@ -161,7 +161,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {},
     val nightNow by produceState(isNightHour()) { while (true) { kotlinx.coroutines.delay(60_000); value = isNightHour() } }
     val shown = if (s.autoNight && nightNow) s.copy(theme = io.github.galis228.materialereader.data.ReaderTheme.NIGHT, textColor = 0L, bgColor = 0L) else s
     val colors = pageColors(shown, MaterialTheme.colorScheme)
-    val onSettings: (ReaderSettings) -> Unit = { new -> settingsScope.launch { repo.update(new) } }
+    val onSettings: (ReaderSettings) -> Unit = { new -> val base = s; settingsScope.launch { repo.update(new, base) } }
 
     if (entry?.isComic == true) {
         ComicReader(entry, s, colors, onSettings, onBack, onOpenBook)

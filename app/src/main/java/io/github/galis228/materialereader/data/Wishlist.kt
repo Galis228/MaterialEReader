@@ -28,6 +28,14 @@ class Wishlist private constructor(ctx: Context) {
         save()
     }
 
+    /** Adds a book known only by name (an AI suggestion): find it in a catalog later. */
+    @Synchronized fun addByName(title: String, author: String, summary: String) {
+        val id = "ai:" + (title + "|" + author).lowercase()
+        if (contains(id)) return
+        _all.value = listOf(Wish(id, title, author, summary, null, emptyList(), System.currentTimeMillis())) + _all.value
+        save()
+    }
+
     @Synchronized fun remove(id: String) { _all.value = _all.value.filterNot { it.id == id }; save() }
     @Synchronized fun reload() { _all.value = load() }
 

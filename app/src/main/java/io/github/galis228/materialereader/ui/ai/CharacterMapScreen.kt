@@ -1,0 +1,409 @@
+package io.github.galis228.materialereader.ui.ai
+
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.provider.MediaStore
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.galis228.materialereader.ai.IPerson
+import io.github.galis228.materialereader.ai.IRel
+import io.github.galis228.materialereader.ai.Intel
+import io.github.galis228.materialereader.ai.IntelRepo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.*
+
+/** Relation kinds: name, color, dash. */
+internal val REL_TYPES = linkedMapOf(
+    "family" to Triple("Родство", Color(0xFF5F6B7A), null as FloatArray?),
+    "love" to Triple("Любовь", Color(0xFFC2185B), null),
+    "friend" to Triple("Дружба", Color(0xFF2E7D32), floatArrayOf(18f, 12f)),
+    "enemy" to Triple("Вражда", Color(0xFFC62828), floatArrayOf(6f, 14f)),
+    "other" to Triple("Служба и прочее", Color(0xFF8A7F96), floatArrayOf(3f, 12f)),
+)
+
+@Composable
+fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (Int) -> Unit, onOpenTool: (String, String?) -> Unit) {
+    val bc = rememberBookCtx(bookId)
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    ToolScaffold("Персонажи", bc?.let { "«${it.entry.title}» · ${it.intel.people.size} перс." } ?: "", "tool-map", onBack) {
+        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@ToolScaffold }
+        val intel = bc.intel
+        if (intel.people.isEmpty()) { IntelEmpty(bookId, "Карта появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
+        IntelProgressBar(bookId)
+        val last = intel.units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)
+        var t by rememberSaveable(bookId) { mutableIntStateOf(last) }
+        var center by rememberSaveable(bookId) { mutableStateOf(focus?.let { intel.person(it)?.name } ?: intel.people.values.maxByOrNull { it.mentions }!!.name) }
+        LaunchedEffect(focus) { focus?.let { f -> intel.person(f)?.let { center = it.name; tab = 0 } } }
+        PrimaryTabRow(selectedTabIndex = tab) {
+            listOf("Фокус", "Семьи", "Список").forEachIndexed { i, s -> Tab(tab == i, { tab = i }, text = { Text(s) }) }
+        }
+        MomentSlider(intel, t, { t = it })
+        val goFocus: (String) -> Unit = { center = it; tab = 0 }
+        when (tab) {
+            0 -> FocusView(bookId, intel, t, center, { center = it }, onOpenAt)
+            1 -> FamiliesView(intel, t, goFocus)
+            else -> PeopleList(intel, t, goFocus)
+        }
+    }
+}
+
+private fun alive(p: IPerson, t: Int) = p.first <= t
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: String, onCenter: (String) -> Unit, onOpenAt: (Int) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { IntelRepo.get(ctx) }
+    var typesOn by remember { mutableStateOf(REL_TYPES.keys.toSet()) }
+    var pathMode by remember { mutableStateOf(false) }
+    var pathPick by remember { mutableStateOf(listOf<String>()) }
+    var path by remember { mutableStateOf<List<String>?>(null) }
+    var portraits by remember { mutableStateOf(false) }
+    var edge by remember { mutableStateOf<IRel?>(null) }
+    var panel by remember { mutableStateOf<String?>(null) }
+    val rels = remember(intel, t, typesOn) { intel.relsAt(t).filter { it.type in typesOn } }
+    val nb = remember(rels) { rels.flatMap { listOf(it.a to it, it.b to it) }.groupBy({ it.first }, { it.second }) }
+    fun neighbours(n: String) = nb[n].orEmpty().map { if (it.a == n) it.b else it.a }.distinct()
+    val maxM = remember(intel) { intel.people.values.maxOf { it.mentions }.coerceAtLeast(1) }
+
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(REL_TYPES.toList()) { (k, v) ->
+            FilterChip(selected = k in typesOn, onClick = { typesOn = if (k in typesOn && typesOn.size > 1) typesOn - k else typesOn + k },
+                label = { Text(v.first) }, leadingIcon = { Box(Modifier.width(16.dp).height(3.dp).background(v.second)) })
+        }
+    }
+    // layout: the centre, its ties in a ring, ties of ties further out (or a path across the middle)
+    val target = remember(intel, t, center, rels, path) {
+        val pos = HashMap<String, Triple<Float, Float, Int>>() // x,y in -1..1, level
+        val c = center.takeIf { intel.people[it]?.let { p -> alive(p, t) } == true } ?: intel.people.values.filter { alive(it, t) }.maxByOrNull { it.mentions }?.name ?: center
+        val p = path
+        if (p != null) {
+            p.forEachIndexed { i, n -> pos[n] = Triple(-0.78f + 1.56f * (if (p.size == 1) .5f else i / (p.size - 1f)), if (i % 2 == 0) -0.18f else 0.18f, if (i == 0 || i == p.lastIndex) 0 else 1) }
+        } else {
+            pos[c] = Triple(0f, 0f, 0)
+            val ring = neighbours(c)
+            ring.forEachIndexed { i, n -> val a = 2 * PI * i / ring.size - PI / 2; pos[n] = Triple(0.62f * cos(a).toFloat(), 0.62f * sin(a).toFloat(), 1) }
+            val far = ring.flatMap { neighbours(it) }.distinct().filter { it != c && it !in ring }
+            far.forEachIndexed { i, n -> val a = 2 * PI * i / maxOf(1, far.size) - PI / 2 + 0.3; pos[n] = Triple(0.95f * cos(a).toFloat(), 0.95f * sin(a).toFloat(), 2) }
+        }
+        pos to c
+    }
+    val (posMap, centreName) = target
+    // smooth flight from the old layout to the new one
+    val anim = remember { Animatable(1f) }
+    var from by remember { mutableStateOf<Map<String, Triple<Float, Float, Int>>>(posMap) }
+    var to by remember { mutableStateOf<Map<String, Triple<Float, Float, Int>>>(posMap) }
+    LaunchedEffect(posMap) { from = interpolate(from, to, anim.value); to = posMap; anim.snapTo(0f); anim.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    val measurer = rememberTextMeasurer()
+    val cs = MaterialTheme.colorScheme
+    val layer = rememberGraphicsLayer()
+
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        Canvas(
+            Modifier.fillMaxSize()
+                .drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }
+                .pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(.5f, 3f); pan += p } }
+                .pointerInput(posMap, zoom, pan, rels) {
+                    detectTapGestures { tap ->
+                        val now = interpolate(from, to, 1f)
+                        fun screen(x: Float, y: Float): Offset { val r = min(size.width, size.height) / 2f * .82f; return Offset(size.width / 2f + (x * r) * zoom + pan.x, size.height / 2f + (y * r) * zoom + pan.y) }
+                        val hit = now.entries.minByOrNull { (_, v) -> (screen(v.first, v.second) - tap).getDistance() }
+                        if (hit != null && (screen(hit.value.first, hit.value.second) - tap).getDistance() < 34.dp.toPx()) {
+                            if (pathMode) {
+                                val pick = (pathPick + hit.key).distinct()
+                                if (pick.size == 2) { path = bfs(pick[0], pick[1]) { neighbours(it) }; if (path == null) io.github.galis228.materialereader.ui.ai.toast(ctx, "Пока не связаны"); pathPick = emptyList() } else pathPick = pick
+                            } else { panel = null; onCenter(hit.key) }
+                            return@detectTapGestures
+                        }
+                        // a tie: the nearest line within reach
+                        val e = rels.filter { it.a in now && it.b in now }.minByOrNull { r -> segDist(tap, screen(now[r.a]!!.first, now[r.a]!!.second), screen(now[r.b]!!.first, now[r.b]!!.second)) }
+                        if (e != null && segDist(tap, screen(now[e.a]!!.first, now[e.a]!!.second), screen(now[e.b]!!.first, now[e.b]!!.second)) < 18.dp.toPx()) edge = e
+                    }
+                },
+        ) {
+            val r = min(size.width, size.height) / 2f * .82f
+            val cur = interpolate(from, to, anim.value)
+            fun sp(n: String): Offset? = cur[n]?.let { Offset(size.width / 2f + it.first * r * zoom + pan.x, size.height / 2f + it.second * r * zoom + pan.y) }
+            val pathPairs = path?.zipWithNext()?.map { setOf(it.first, it.second) }.orEmpty()
+            rels.forEach { e ->
+                val a = sp(e.a) ?: return@forEach; val b = sp(e.b) ?: return@forEach
+                val lv = maxOf(cur[e.a]!!.third, cur[e.b]!!.third)
+                val (_, col, dash) = REL_TYPES[e.type] ?: REL_TYPES["other"]!!
+                val inPath = setOf(e.a, e.b) in pathPairs
+                val fresh = e.from == t && t > 0
+                drawLine(if (fresh && path == null) Color(0xFFE8710A) else col, a, b,
+                    strokeWidth = (if (inPath || edge == e) 4.5f else if (lv >= 2) 1.4f else 2.6f).dp.toPx(),
+                    alpha = if (path != null) (if (inPath) 1f else .08f) else if (lv >= 2) .3f else .8f,
+                    pathEffect = dash?.let { PathEffect.dashPathEffect(it.map { d -> d * density / 2 }.toFloatArray()) })
+                if ((lv <= 1 && (e.a == centreName || e.b == centreName) && path == null) || inPath || edge == e) {
+                    val mid = (a + b) / 2f
+                    val tl = measurer.measure(e.label, TextStyle(fontSize = 10.sp, color = cs.onSurfaceVariant))
+                    drawRect(cs.surface.copy(alpha = .85f), Offset(mid.x - tl.size.width / 2f - 3, mid.y - tl.size.height / 2f), androidx.compose.ui.geometry.Size(tl.size.width + 6f, tl.size.height.toFloat()))
+                    drawText(tl, topLeft = Offset(mid.x - tl.size.width / 2f, mid.y - tl.size.height / 2f))
+                }
+            }
+            cur.forEach { (n, v) ->
+                val p = intel.people[n] ?: return@forEach
+                val o = sp(n) ?: return@forEach
+                val m = p.mentions.toFloat() / maxM
+                val rad = when (v.third) { 0 -> 26f + 12 * m; 1 -> 13f + 12 * m; else -> 6f + 5 * m }.dp.toPx() * zoom.coerceIn(.7f, 1.4f)
+                val col = groupColor(p.group)
+                val alpha = if (path != null && n !in path!!) .35f else if (v.third >= 2) .75f else 1f
+                if (v.third == 0) drawCircle(cs.primaryContainer, rad + 6.dp.toPx(), o, alpha)
+                if (n in pathPick) drawCircle(Color(0xFFE8710A), rad + 5.dp.toPx(), o, style = Stroke(3.dp.toPx()))
+                drawCircle(col, rad, o, alpha)
+                if (portraits && v.third <= 1) {
+                    drawCircle(Color(0xFFF2D6C2), rad * .38f, o + Offset(0f, -rad * .12f), alpha)
+                    drawArc(Color.White.copy(alpha = .9f * alpha), 180f, 180f, true, topLeft = o + Offset(-rad * .62f, rad * .32f), size = androidx.compose.ui.geometry.Size(rad * 1.24f, rad * 1.1f))
+                } else if (v.third <= 1) {
+                    val tl = measurer.measure(initials(n), TextStyle(fontSize = (rad / density * .62f).sp, color = Color.White, fontWeight = FontWeight.Bold))
+                    drawText(tl, topLeft = o - Offset(tl.size.width / 2f, tl.size.height / 2f), alpha = alpha)
+                }
+                if (p.first == t && t > 0 && v.third <= 1) drawCircle(Color(0xFFE8710A), 5.dp.toPx(), o + Offset(rad * .75f, -rad * .75f))
+                val nl = measurer.measure(n, TextStyle(fontSize = if (v.third == 0) 14.sp else if (v.third == 1) 11.sp else 9.sp, fontWeight = if (v.third <= 1) FontWeight.SemiBold else FontWeight.Normal, color = cs.onSurface))
+                drawText(nl, topLeft = Offset(o.x - nl.size.width / 2f, o.y + rad + 2.dp.toPx()), alpha = alpha)
+            }
+        }
+        Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallFloatingActionButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(3f) }) { Icon(Icons.Rounded.Add, "Приблизить") }
+            SmallFloatingActionButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Icon(Icons.Rounded.Remove, "Отдалить") }
+            SmallFloatingActionButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Icon(Icons.Rounded.CenterFocusStrong, "Вернуть") }
+            SmallFloatingActionButton(onClick = { pathMode = !pathMode; path = null; pathPick = emptyList(); if (pathMode) toast(ctx, "Тапни двух персонажей") },
+                containerColor = if (pathMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer) { Icon(Icons.Rounded.Route, "Путь между двумя") }
+            SmallFloatingActionButton(onClick = { portraits = !portraits }) { Icon(if (portraits) Icons.Rounded.Face else Icons.Rounded.FaceRetouchingOff, "Портреты") }
+            SmallFloatingActionButton(onClick = {
+                scope.launch {
+                    val ok = runCatching { saveImage(ctx, layer.toImageBitmap().asAndroidBitmap(), "karta-personazhey") }.isSuccess
+                    toast(ctx, if (ok) "Карта сохранена в «Изображения»" else "Не удалось сохранить")
+                }
+            }) { Icon(Icons.Rounded.Download, "Сохранить картинкой") }
+        }
+    }
+    // the info card: the centre or the path
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(max = 190.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+            val pth = path
+            if (pathMode && pth == null) { Text(if (pathPick.isEmpty()) "Путь: тапни первого персонажа, потом второго." else "Первый: ${pathPick[0]}. Теперь второго.") }
+            else if (pth != null) {
+                Text("Как связаны · шагов: ${pth.size - 1}", style = MaterialTheme.typography.labelMedium)
+                Text(pth.zipWithNext().joinToString("") { (a, b) -> (if (a == pth[0]) a else "") + " — " + (rels.firstOrNull { r -> setOf(r.a, r.b) == setOf(a, b) }?.label ?: "") + " → " + b }, style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = { path = null; pathMode = false }) { Text("Готово") }
+            } else intel.people[centreName]?.let { p ->
+                Text(buildString { append(p.group.ifBlank { "—" }); append(" · связей: ${neighbours(p.name).size} · упоминаний: ${p.mentions}") }, style = MaterialTheme.typography.labelMedium, color = groupColor(p.group))
+                Text(p.about, style = MaterialTheme.typography.bodyMedium)
+                if (p.aliases.isNotEmpty()) Text("Он же: " + p.aliases.take(5).joinToString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (p.note.isNotBlank() && panel != "note") Text("✎ " + p.note, Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFF4D6)).padding(6.dp), style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("who" to "Напомни, кто это", "where" to "Где появлялся", "note" to "Заметка").forEach { (k, l) ->
+                        FilterChip(panel == k, { panel = if (panel == k) null else k }, label = { Text(l) })
+                    }
+                }
+                when (panel) {
+                    "who" -> Text(p.scene.ifBlank { intel.recaps[p.first]?.line ?: "Сцена появления не записана." } + "  · " + (intel.units.getOrNull(p.first)?.title ?: ""), style = MaterialTheme.typography.bodyMedium)
+                    "where" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        p.units.filter { it in 0..t }.sorted().take(20).forEach { u -> AssistChip(onClick = { intel.units.getOrNull(u)?.let { onOpenAt(it.start) } }, label = { Text(intel.units.getOrNull(u)?.title?.take(24) ?: "") }) }
+                    }
+                    "note" -> {
+                        var text by remember(p.name) { mutableStateOf(p.note) }
+                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("Твоя заметка о персонаже") })
+                        TextButton(onClick = { scope.launch { repo.edit(bookId) { it.people[p.name]?.note = text.trim() } }; panel = null }) { Text("Сохранить") }
+                    }
+                }
+            }
+        }
+    }
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+        items(intel.people.values.filter { alive(it, t) && it.name != centreName }.sortedByDescending { it.mentions }.take(40), key = { it.name }) { p ->
+            AssistChip(onClick = { onCenter(p.name) }, label = { Text(p.name) }, leadingIcon = { Avatar(p.name, groupColor(p.group), 22) })
+        }
+    }
+    edge?.let { e -> RelSheet(bookId, intel, e, onCenter = { edge = null; onCenter(it) }) { edge = null } }
+}
+
+@Composable
+private fun RelSheet(bookId: String, intel: Intel, e: IRel, onCenter: (String) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var fix by remember { mutableStateOf(false) }
+    CloseableSheet(onDismiss) {
+        val pa = intel.people[e.a]; val pb = intel.people[e.b]
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 48.dp)) {
+            Avatar(e.a, groupColor(pa?.group ?: "")); Text(e.a, fontWeight = FontWeight.Bold); Text("и"); Avatar(e.b, groupColor(pb?.group ?: "")); Text(e.b, fontWeight = FontWeight.Bold)
+        }
+        val (label, col, _) = REL_TYPES[e.type] ?: REL_TYPES["other"]!!
+        if (!fix) {
+            Surface(shape = RoundedCornerShape(10.dp), color = col.copy(alpha = .15f), modifier = Modifier.padding(top = 10.dp)) { Text(e.label, Modifier.padding(10.dp, 6.dp), color = col, fontWeight = FontWeight.SemiBold) }
+            Text("$label · с части «${intel.units.getOrNull(e.from)?.title ?: "раньше"}»" + (e.until?.let { " по «${intel.units.getOrNull(it - 1)?.title}»" } ?: ""), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+            Text(if (pa?.group == pb?.group) "Оба — ${pa?.group}." else "Связь между: ${pa?.group} и ${pb?.group}.", style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { onCenter(e.b) }) { Text("В центр: ${e.b.substringBefore(' ')}") }
+                OutlinedButton(onClick = { fix = true }) { Text("Исправить") }
+            }
+        } else {
+            var l by remember { mutableStateOf(e.label) }
+            var ty by remember { mutableStateOf(e.type) }
+            Text("ИИ ошибся? Поправь — карта запомнит твою версию.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(l, { l = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Кем приходится") })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { REL_TYPES.forEach { (k, v) -> FilterChip(ty == k, { ty = k }, label = { Text(v.first) }) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    scope.launch { IntelRepo.get(ctx).edit(bookId) { i -> i.rels.firstOrNull { it.a == e.a && it.b == e.b && it.from == e.from && it.label == e.label }?.let { it.label = l.trim().ifBlank { e.label }; it.type = ty; it.mine = true } } }
+                    onDismiss()
+                }) { Text("Сохранить") }
+                OutlinedButton(onClick = {
+                    scope.launch { IntelRepo.get(ctx).edit(bookId) { i -> i.rels.removeAll { it.a == e.a && it.b == e.b && it.from == e.from && it.label == e.label } } }
+                    onDismiss()
+                }) { Text("Связи нет") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FamiliesView(intel: Intel, t: Int, onPick: (String) -> Unit) {
+    val rels = remember(intel, t) { intel.relsAt(t) }
+    val people = intel.people.values.filter { alive(it, t) }
+    val groups = people.groupBy { it.group.ifBlank { "Остальные" } }.toList().sortedByDescending { it.second.sumOf { p -> p.mentions } }
+    val cross = rels.filter { intel.people[it.a]?.group != intel.people[it.b]?.group }
+    var open by remember { mutableStateOf<String?>(null) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            val pairs = cross.groupingBy { listOf(intel.people[it.a]?.group ?: "", intel.people[it.b]?.group ?: "").sorted().joinToString(" — ") }.eachCount()
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                pairs.forEach { (k, n) -> Surface(shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text("$k · $n", Modifier.padding(8.dp, 3.dp), style = MaterialTheme.typography.labelSmall) } }
+            }
+        }
+        items(groups, key = { it.first }) { (g, members) ->
+            val col = groupColor(g)
+            val out = cross.filter { intel.people[it.a]?.group == g || intel.people[it.b]?.group == g }
+            Surface(onClick = { open = if (open == g) null else g }, shape = RoundedCornerShape(20.dp), color = col.copy(alpha = .08f), border = androidx.compose.foundation.BorderStroke(2.dp, col), modifier = Modifier.animateItem()) {
+                Column(Modifier.padding(12.dp).animateContentSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(g, color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("${members.size} · связей наружу: ${out.size}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        members.sortedByDescending { it.mentions }.forEach { p -> AssistChip(onClick = { onPick(p.name) }, label = { Text(p.name) }, leadingIcon = { Avatar(p.name, col, 20) }) }
+                    }
+                    if (open == g) out.forEach { r ->
+                        val (a, b) = if (intel.people[r.a]?.group == g) r.a to r.b else r.b to r.a
+                        Text("$a — ${r.label} — $b · ${intel.people[b]?.group}", style = MaterialTheme.typography.bodySmall, color = REL_TYPES[r.type]?.second ?: Color.Gray, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeopleList(intel: Intel, t: Int, onPick: (String) -> Unit) {
+    var q by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("main") }
+    val rels = remember(intel, t) { intel.relsAt(t) }
+    val people = intel.people.values.filter { alive(it, t) }
+    val maxM = people.maxOfOrNull { it.mentions }?.coerceAtLeast(1) ?: 1
+    val groups = people.map { it.group }.filter { it.isNotBlank() }.distinct()
+    val shown = people.filter {
+        when (filter) { "all" -> true; "main" -> it.mentions >= maxM / 4 || people.size < 12; "new" -> it.first == t; else -> it.group == filter }
+    }.filter { p -> q.isBlank() || (listOf(p.name, p.about) + p.aliases).any { it.contains(q, true) } }.sortedByDescending { it.mentions }
+    OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Имя или прозвище") }, singleLine = true,
+        leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(28.dp))
+    LazyRow(contentPadding = PaddingValues(16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(listOf("main" to "Главные", "all" to "Все", "new" to "Новые") + groups.map { it to it }) { (k, l) -> FilterChip(filter == k, { filter = k }, label = { Text(l) }) }
+    }
+    LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(shown, key = { it.name }) { p ->
+            OutlinedCard(onClick = { onPick(p.name) }, modifier = Modifier.fillMaxWidth().animateItem()) {
+                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Avatar(p.name, groupColor(p.group), 44)
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.Bottom) { Text(p.name, fontWeight = FontWeight.SemiBold); Text("  " + p.group, color = groupColor(p.group), style = MaterialTheme.typography.labelSmall) }
+                        val alias = if (q.isNotBlank() && !p.name.contains(q, true)) p.aliases.firstOrNull { it.contains(q, true) } else null
+                        alias?.let { Text("«$it» — это он(а)", style = MaterialTheme.typography.labelSmall) }
+                        Text(p.about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (p.note.isNotBlank()) Text("✎ " + p.note, style = MaterialTheme.typography.bodySmall)
+                        val mine = rels.filter { it.a == p.name || it.b == p.name }.take(6)
+                        if (mine.isNotEmpty()) Text(mine.joinToString(" · ") { (if (it.a == p.name) it.b else it.a).substringBefore(' ') + " — " + it.label },
+                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        LinearProgressIndicator(progress = { p.mentions.toFloat() / maxM }, Modifier.fillMaxWidth().padding(top = 6.dp), color = groupColor(p.group))
+                        Text("упоминаний: ${p.mentions}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun interpolate(a: Map<String, Triple<Float, Float, Int>>, b: Map<String, Triple<Float, Float, Int>>, f: Float): Map<String, Triple<Float, Float, Int>> =
+    b.mapValues { (k, v) -> val s = a[k] ?: Triple(0f, 0f, v.third); Triple(s.first + (v.first - s.first) * f, s.second + (v.second - s.second) * f, v.third) }
+
+private fun segDist(p: Offset, a: Offset, b: Offset): Float {
+    val ab = b - a; val len = ab.x * ab.x + ab.y * ab.y
+    if (len == 0f) return (p - a).getDistance()
+    val t = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len).coerceIn(0f, 1f)
+    return (p - (a + ab * t)).getDistance()
+}
+
+private fun bfs(s: String, g: String, next: (String) -> List<String>): List<String>? {
+    val prev = hashMapOf(s to "")
+    val q = ArrayDeque(listOf(s))
+    while (q.isNotEmpty()) { val x = q.removeFirst(); if (x == g) break; next(x).forEach { if (it !in prev) { prev[it] = x; q.addLast(it) } } }
+    if (g !in prev) return null
+    val out = ArrayList<String>(); var x = g
+    while (x.isNotEmpty()) { out.add(0, x); x = prev[x] ?: "" }
+    return out
+}
+
+/** Saves a picture into the phone's gallery ("Pictures/Material eReader"). */
+internal suspend fun saveImage(ctx: android.content.Context, bmp: Bitmap, name: String) = withContext(Dispatchers.IO) {
+    val v = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "$name-${System.currentTimeMillis()}.png"); put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Material eReader")
+    }
+    val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: error("no uri")
+    ctx.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: error("no stream")
+}

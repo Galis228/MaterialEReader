@@ -212,8 +212,22 @@ class SettingsRepo(private val ctx: Context) {
         )
     }
 
-    suspend fun update(s: ReaderSettings) {
-        ctx.store.edit {
+    /**
+     * Saves [s]. With [base] (the settings [s] was derived from) only the fields that actually
+     * changed are written, so a stale copy can never undo a change made elsewhere in the meantime
+     * (e.g. a theme picked a moment before the font).
+     */
+    suspend fun update(s: ReaderSettings, base: ReaderSettings? = null) {
+        if (base == null) { ctx.store.edit { it.write(s) }; return }
+        val before = androidx.datastore.preferences.core.mutablePreferencesOf().apply { write(base) }.asMap()
+        val after = androidx.datastore.preferences.core.mutablePreferencesOf().apply { write(s) }.asMap()
+        val changed = after.filter { (k, v) -> before[k] != v }
+        if (changed.isEmpty()) return
+        ctx.store.edit { p -> changed.forEach { (k, v) -> @Suppress("UNCHECKED_CAST") p[k as Preferences.Key<Any>] = v } }
+    }
+
+    private fun androidx.datastore.preferences.core.MutablePreferences.write(s: ReaderSettings) {
+        val it = this
             it[K.size] = s.fontSize; it[K.line] = s.lineHeight; it[K.margin] = s.margin
             it[K.font] = s.font.name; it[K.theme] = s.theme.name; it[K.justify] = s.justify
             it[K.volume] = s.volumeKeys; it[K.screenOn] = s.keepScreenOn; it[K.tap] = s.tapToTurn
@@ -229,6 +243,5 @@ class SettingsRepo(private val ctx: Context) {
             it[K.noteColor] = s.noteColor
             it[K.appColor] = s.appColor.name; it[K.darkMode] = s.darkMode.name; it[K.amoled] = s.amoled
             it[K.aiLevel] = s.aiLevel; it[K.libLayout] = s.libraryLayout.name
-        }
     }
 }

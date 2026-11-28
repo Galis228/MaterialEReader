@@ -154,7 +154,7 @@ fun AppSettingsScreen(onBack: () -> Unit) {
     val repo = remember { io.github.galis228.materialereader.data.SettingsRepo(ctx) }
     val rs by repo.settings.collectAsState(initial = null)
     fun edit(change: (io.github.galis228.materialereader.data.ReaderSettings) -> io.github.galis228.materialereader.data.ReaderSettings) {
-        rs?.let { r -> scope.launch { repo.update(change(r)) } }
+        rs?.let { r -> scope.launch { repo.update(change(r), r) } }
     }
     /** null = the list of categories; otherwise the open category. */
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }

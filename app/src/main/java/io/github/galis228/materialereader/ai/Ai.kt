@@ -1,5 +1,6 @@
 package io.github.galis228.materialereader.ai
 
+import kotlinx.coroutines.flow.onStart
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -193,16 +194,20 @@ class LocalEngine(private val ctx: Context) {
         unloadJob = scope.launch { delay(120_000); if (!genLock.isLocked) release() }
     }
 
-    private fun file(s: AiSettings): File {
-        if (s.model.isBlank()) throw AiException("Не выбрана модель. Выбери её в «Настройки → ИИ».")
-        return find(s.model) ?: throw AiException("Файл ${s.model} не найден. Проверь доступ к папке ${SharedModels.path}.")
+    private fun file(s: AiSettings, model: String?): File {
+        val name = model ?: s.model
+        if (name.isBlank()) throw AiException("Не выбрана модель. Выбери её в «Настройки → ИИ».")
+        return find(name) ?: throw AiException("Файл $name не найден. Проверь доступ к папке ${SharedModels.path}.")
     }
 
-    fun generate(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings): Flow<String> =
-        if (s.model.endsWith(".gguf", true)) genGguf(system, user, temperature, maxOut, s) else genLiteRt(system, user, temperature, maxOut, s)
+    /** Runs [model] (a file name) or, when null, the model chosen in the settings. One model is kept in memory at a time. */
+    fun generate(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings, model: String? = null): Flow<String> {
+        val name = model ?: s.model
+        return if (name.endsWith(".gguf", true)) genGguf(system, user, temperature, maxOut, s, model) else genLiteRt(system, user, temperature, maxOut, s, model)
+    }
 
-    private suspend fun ensureGguf(s: AiSettings): Long = loadLock.withLock {
-        val f = file(s)
+    private suspend fun ensureGguf(s: AiSettings, model: String?): Long = loadLock.withLock {
+        val f = file(s, model)
         val key = "gg|${f.path}|${s.ctxTokens}"
         if (gg != 0L && loadedKey == key) return gg
         withContext(Dispatchers.IO) {
@@ -214,10 +219,10 @@ class LocalEngine(private val ctx: Context) {
         }
     }
 
-    private fun genGguf(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings): Flow<String> = channelFlow {
+    private fun genGguf(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings, model: String?): Flow<String> = channelFlow {
         unloadJob?.cancel()
         genLock.withLock {
-            val h = ensureGguf(s)
+            val h = ensureGguf(s, model)
             val sb = StringBuilder()
             val stopped = AtomicBoolean(false)
             var lastEmit = 0L
@@ -245,8 +250,8 @@ class LocalEngine(private val ctx: Context) {
         scheduleUnload()
     }.onCompletion { if (it != null) runCatching { LlamaNative.stop() } }
 
-    private suspend fun ensureLt(s: AiSettings): Engine = loadLock.withLock {
-        val f = file(s)
+    private suspend fun ensureLt(s: AiSettings, model: String?): Engine = loadLock.withLock {
+        val f = file(s, model)
         val key = "lt|${f.path}|${s.ctxTokens}|${s.useGpu}"
         lt?.takeIf { loadedKey == key }?.let { return it }
         withContext(Dispatchers.IO) {
@@ -262,10 +267,10 @@ class LocalEngine(private val ctx: Context) {
         }
     }
 
-    private fun genLiteRt(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings): Flow<String> = channelFlow {
+    private fun genLiteRt(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings, model: String?): Flow<String> = channelFlow {
         unloadJob?.cancel()
         genLock.withLock {
-            val engine = ensureLt(s)
+            val engine = ensureLt(s, model)
             val conv = engine.createConversation(
                 ConversationConfig(Contents.of(system), emptyList(), emptyList(),
                     SamplerConfig(40, 0.95, temperature.toDouble().coerceIn(0.05, 1.5), 0)),
@@ -305,12 +310,94 @@ class LocalEngine(private val ctx: Context) {
 }
 
 /** Picks Gemini Nano or a model file according to settings. */
+/** What the AI is asked to do; each task can run on its own model. */
+enum class AiTask(val label: String, val hint: String, val heavy: Int) {
+    PAGE("Разбор страницы", "объяснить, проще, отсылки", 2), WORDS("Слова", "значения трудных слов", 1),
+    RECAP("Пересказы", "главы и куски", 2), REF("Справочник", "места, понятия, предметы", 2),
+    MAP("Карта персонажей", "связи и семьи", 4), TIME("Хронология", "события по частям", 4),
+    PLACES("Карта мест", "места и пути героев", 3), THEMES("Темы и мотивы", "сквозные образы", 4),
+    PLOT("Сюжет одним экраном", "постер книги", 3), ASK("Вопросы о книге", "умное поле", 4),
+    SIMILAR("Похожие книги", "подбор", 3);
+    companion object {
+        /** Share of the cost of reading a whole long novel through the cloud, per task (rough). */
+        val share = mapOf(PAGE to .12, WORDS to .02, RECAP to .09, REF to .06, MAP to .22, TIME to .16, PLACES to .07, THEMES to .09, PLOT to .04, ASK to .15, SIMILAR to .02)
+    }
+}
+
+/**
+ * A model to run a task on: "auto" (the general setting), "nano", "file:<name>" (a local model)
+ * or "api:<model>" (a cloud model of the configured provider).
+ */
+@JvmInline value class ModelRef(val id: String) {
+    val isAuto get() = id == "auto"
+    val isLocal get() = id == "nano" || id.startsWith("file:")
+    val name get() = when { id == "nano" -> "Gemini Nano"; id == "auto" -> "Как в общих настройках"; else -> id.substringAfter(':').substringBeforeLast(".gguf").substringBeforeLast(".litertlm") }
+}
+
 class Ai private constructor(private val ctx: Context) {
     val settings = AiSettings(ctx)
     val nano = NanoEngine()
     val local = LocalEngine(ctx)
 
     private enum class Route { NANO, FILE, API }
+
+    /** The model a task runs on. */
+    fun modelFor(t: AiTask): ModelRef = ModelRef(prefs.getString("task_" + t.name, "auto")!!)
+    fun setModel(t: AiTask, m: ModelRef) { prefs.edit().putString("task_" + t.name, m.id).apply() }
+    private val prefs = ctx.getSharedPreferences("ai_tasks", 0)
+
+    /** All models one could pick for a task, local ones first. */
+    suspend fun choices(): List<ModelRef> = buildList {
+        add(ModelRef("auto"))
+        if (nano.available()) add(ModelRef("nano"))
+        local.models().forEach { add(ModelRef("file:" + it.name)) }
+        val api = settings.api
+        if (api.ready) (listOf(api.model) + extraApiModels()).distinct().filter { it.isNotBlank() }.forEach { add(ModelRef("api:$it")) }
+    }
+    fun extraApiModels(): List<String> = prefs.getString("api_extra", "")!!.split('\n').filter { it.isNotBlank() }
+    fun addApiModel(name: String) { prefs.edit().putString("api_extra", (extraApiModels() + name.trim()).distinct().joinToString("\n")).apply() }
+
+    /** Streams an answer for [task] on its model. */
+    /** «Всё офлайн»: nothing leaves the phone, cloud picks fall back to a local model. */
+    var allOffline: Boolean
+        get() = prefs.getBoolean("all_offline", false)
+        set(v) { prefs.edit().putBoolean("all_offline", v).apply() }
+
+    /** The model that will really run [task], with «Всё офлайн» applied. */
+    suspend fun effectiveModel(task: AiTask): ModelRef {
+        val m = modelFor(task)
+        if (!allOffline) return m
+        val cloud = if (m.isAuto) online() else !m.isLocal
+        if (!cloud) return m
+        return when {
+            nano.available() -> ModelRef("nano")
+            local.models().isNotEmpty() -> ModelRef("file:" + (settings.model.takeIf { it.isNotBlank() && local.find(it) != null } ?: local.models().first().name))
+            else -> throw AiException("Включено «Всё офлайн», а локальной модели нет. Скачай модель или выключи режим в «Модели ИИ».")
+        }
+    }
+
+    suspend fun streamFor(task: AiTask, system: String, user: String, temperature: Float = 0.3f, maxOut: Int = 700): Flow<String> {
+        val m = effectiveModel(task)
+        return when {
+            m.isAuto -> stream(system, user, temperature, maxOut)
+            m.id == "nano" -> { if (!nano.available()) throw AiException("Gemini Nano недоступна. Выбери другую модель для «${task.label}» в «Модели ИИ»."); nano.generate(system, user, temperature).flowOn(Dispatchers.Default) }
+            m.id.startsWith("file:") -> local.generate(system, user, temperature, maxOut, settings, m.id.substringAfter(':'))
+            else -> {
+                val cfg = settings.api.copy(model = m.id.substringAfter(':'))
+                if (!cfg.ready) throw AiException("API не настроен: укажи ключ в «Настройки → ИИ».")
+                ApiEngine.stream(cfg, system, user, temperature, maxOf(maxOut, 1000))
+            }
+        }
+    }
+    suspend fun completeFor(task: AiTask, system: String, user: String, maxOut: Int = 400): String {
+        var last = ""
+        streamFor(task, system, user, 0.2f, maxOut).collect { last = it }
+        return visibleAnswer(last).trim()
+    }
+    /** How much book text fits into one request on [task]'s model. */
+    suspend fun budgetFor(task: AiTask): Int { val m = effectiveModel(task); return when {
+        m.isAuto -> budgetChars(); m.id == "nano" -> 2800; m.id.startsWith("file:") -> ((settings.ctxTokens - 700) * 1.6).toInt().coerceIn(1200, 12000); else -> 40_000 } }
+    suspend fun onlineFor(task: AiTask): Boolean { val m = runCatching { effectiveModel(task) }.getOrDefault(ModelRef("nano")); return if (m.isAuto) online() else !m.isLocal }
 
     private suspend fun route(): Route = when (settings.engine) {
         EngineChoice.NANO -> if (nano.available()) Route.NANO

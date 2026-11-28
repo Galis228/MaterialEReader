@@ -28,13 +28,17 @@ data class AiNote(
 /** Every AI result is saved here automatically: maps, timelines, summaries, answers. */
 class AiHistory private constructor(ctx: Context) {
     private val file = File(ctx.filesDir, "ai_history.json")
-    private val _all = MutableStateFlow(load())
+    private val _all = MutableStateFlow(load().let { l -> val seen = HashSet<String>(); l.filter { n -> n.kind !in SINGLE || seen.add(n.bookId + "|" + n.kind) } })
     val all: StateFlow<List<AiNote>> = _all.asStateFlow()
 
     @Synchronized fun add(n: AiNote) {
         if (n.answer.isBlank()) return
-        // asking the same thing again at the same place replaces the older answer
-        _all.value = listOf(n) + _all.value.filterNot { it.bookId == n.bookId && it.kind == n.kind && it.query == n.query && it.block == n.block }
+        // overviews of the book (map, timeline, recap…) exist once per book: a new one replaces the old,
+        // wherever in the book it was made; other answers are replaced only when asked again at the same place
+        val single = n.kind in SINGLE
+        _all.value = listOf(n) + _all.value.filterNot {
+            it.bookId == n.bookId && it.kind == n.kind && (single || (it.query == n.query && it.block == n.block))
+        }
         save()
     }
 
@@ -66,6 +70,8 @@ class AiHistory private constructor(ctx: Context) {
 
     companion object {
         @Volatile private var instance: AiHistory? = null
+        /** Kinds kept once per book. */
+        val SINGLE = setOf("Карта персонажей", "Хронология", "Глоссарий", "Где я остановился?", "Пересказ главы", "Читательский профиль", "Цитаты по темам")
         fun get(ctx: Context): AiHistory = instance ?: synchronized(this) { instance ?: AiHistory(ctx.applicationContext).also { instance = it } }
     }
 }
