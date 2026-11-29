@@ -85,8 +85,7 @@ fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpe
             }
             val goFocus: (String) -> Unit = { center = it; tab = 0 }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                MomentChip(intel, t, { t = it }, Modifier.weight(1f, false))
-                Spacer(Modifier.weight(1f))
+                MomentChip(intel, t, { t = it }, Modifier.weight(1f))
                 PersonSearch(intel, t, goFocus)
                 IconButton(onClick = { full = !full }) { Icon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Свернуть" else "Во весь экран") }
             }
@@ -458,7 +457,9 @@ private fun FamiliesView(bookId: String, intel: Intel, t: Int, onPick: (String) 
     val families = people.filter { !it.minor && it.group.isNotBlank() }.groupBy { it.group }.toList()
         .sortedWith(compareByDescending<Pair<String, List<io.github.galis228.materialereader.ai.IPerson>>> { it.second.size >= 2 }.thenByDescending { it.second.sumOf { p -> p.mentions } })
     val rest = people.filter { !it.minor && it.group.isBlank() }
-    val minor = people.filter { it.minor }
+    val minor = people.filter { it.minor && !it.cameo }
+    val cameos = people.filter { it.cameo }
+    var showCameos by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<String?>(null) }
     var showMinor by remember { mutableStateOf(false) }
     var fix by remember { mutableStateOf<String?>(null) }
@@ -483,11 +484,12 @@ private fun FamiliesView(bookId: String, intel: Intel, t: Int, onPick: (String) 
                 }
                 if (open == key) {
                     // ties inside the family, worded from the elder side, and ties to other families
-                    inside.forEach { r -> val (o, w) = seen(intel, r, r.a); Text("${o.substringBefore(' ')} — $w для ${r.a.substringBefore(' ')}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                    inside.forEach { r -> val (o, w) = seen(intel, r, r.a); Text("${r.a.substringBefore(' ')}: ${o.substringBefore(' ')} — $w", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
                     out.forEach { r ->
                         val mine = if (r.a in names) r.a else r.b
                         val (o, w) = seen(intel, r, mine)
-                        Text("${o} (${intel.people[o]?.group?.ifBlank { "без семьи" }}) — $w для ${mine.substringBefore(' ')}", style = MaterialTheme.typography.bodySmall,
+                        val og = intel.people[o]?.group?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                        Text("${mine.substringBefore(' ')}: $o$og — $w", style = MaterialTheme.typography.bodySmall,
                             color = REL_TYPES[r.type]?.second ?: Color.Gray, modifier = Modifier.padding(top = 4.dp))
                     }
                     if (inside.isEmpty() && out.isEmpty()) Text("Связей пока нет", style = MaterialTheme.typography.bodySmall)
@@ -503,6 +505,13 @@ private fun FamiliesView(bookId: String, intel: Intel, t: Int, onPick: (String) 
             Column(Modifier.animateItem()) {
                 TextButton(onClick = { showMinor = !showMinor }) { Text((if (showMinor) "Скрыть" else "Показать") + " эпизодических · ${minor.size}") }
                 if (showMinor) Card("Эпизодические", minor, Color(0xFF9E9AA5), "minor")
+            }
+        }
+        // real or famous people the book only mentions (Сартр, Хуфу) — not characters of the story
+        if (cameos.isNotEmpty()) item(key = "cameos") {
+            Column(Modifier.animateItem()) {
+                TextButton(onClick = { showCameos = !showCameos }) { Text((if (showCameos) "Скрыть" else "Показать") + " упомянутых · ${cameos.size}") }
+                if (showCameos) Card("Упоминаются", cameos, Color(0xFF8C8577), "cameos")
             }
         }
     }
@@ -522,13 +531,13 @@ private fun PeopleList(bookId: String, intel: Intel, t: Int, onPick: (String) ->
     val shown = people.filter {
         when (filter) {
             "all" -> !it.minor; "main" -> !it.minor && (it.mentions >= maxM / 6 || people.size < 12); "new" -> it.first == t && !it.minor
-            "minor" -> it.minor; else -> it.group == filter && !it.minor
+            "minor" -> it.minor && !it.cameo; "cameo" -> it.cameo; else -> it.group == filter && !it.minor
         }
     }.filter { p -> q.isBlank() || (listOf(p.name, p.about) + p.aliases).any { it.contains(q, true) } }.sortedByDescending { it.mentions }
     OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Имя или прозвище") }, singleLine = true,
         leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(28.dp))
     LazyRow(contentPadding = PaddingValues(16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(listOf("main" to "Главные", "all" to "Все", "new" to "Новые") + groups.map { it to it } + (if (people.any { it.minor }) listOf("minor" to "Эпизодические") else emptyList())) { (k, l) ->
+        items(listOf("main" to "Главные", "all" to "Все", "new" to "Новые") + groups.map { it to it } + (if (people.any { it.minor && !it.cameo }) listOf("minor" to "Эпизодические") else emptyList()) + (if (people.any { it.cameo }) listOf("cameo" to "Упоминаются") else emptyList())) { (k, l) ->
             FilterChip(filter == k, { filter = k }, label = { Text(l) },
                 leadingIcon = if (k in groups) ({ Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(groupColor(k))) }) else null)
         }

@@ -93,7 +93,10 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
             SegmentedButton(!lanes, { lanes = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Лента") }
             SegmentedButton(lanes, { lanes = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Дорожки героев") }
         }
-        MomentSlider(intel, t, { t = it }, "До")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("До:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MomentChip(intel, t, { t = it }, Modifier.padding(start = 8.dp).weight(1f))
+        }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             person?.let { p -> item { InputChip(true, { person = null }, label = { Text("Только: $p") }, trailingIcon = { Icon(Icons.Rounded.Close, null, Modifier.size(16.dp)) }) } }
             items(EVENT_KINDS.toList()) { (k, v) -> FilterChip(k in typesOn, { typesOn = if (k in typesOn && typesOn.size > 1) typesOn - k else typesOn + k }, label = { Text(v.first) },
@@ -105,11 +108,12 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
             .let { l -> if (worldOrder) l.sortedWith(compareBy({ it.year ?: (1e9 + it.unit) }, { it.unit })) else l.sortedWith(compareBy({ it.unit }, { it.id })) }
         if (lanes) Lanes(intel, list) { open = it }
         else Box(Modifier.weight(1f)) {
-            LazyColumn(contentPadding = PaddingValues(bottom = 100.dp)) {
+            // room at the end for the bar below, so the last card is never under it
+            LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
                 if (!awayClosed && t == last && search.isBlank() && lastSeen in 0 until last) {
                     val recent = intel.visibleEvents().filter { it.unit > lastSeen && it.imp >= 2 }.sortedByDescending { it.unit }.take(3)
                     if (recent.isNotEmpty()) item {
-                        Surface(Modifier.fillMaxWidth().padding(16.dp, 8.dp), shape = RoundedCornerShape(18.dp), color = Color(0xFFFFF1E6)) {
+                        Surface(Modifier.fillMaxWidth().padding(16.dp, 8.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
                             Column(Modifier.padding(14.dp)) {
                                 Row { Text("С прошлого раза", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Icon(Icons.Rounded.Close, "Скрыть", Modifier.clip(CircleShape).clickableNoRipple { awayClosed = true }) }
                                 recent.forEach { Text("• " + it.title, style = MaterialTheme.typography.bodyMedium) }
@@ -121,7 +125,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
                 if (pins.isNotEmpty() && search.isBlank()) item {
                     Column(Modifier.padding(16.dp, 6.dp)) {
                         Text("★ Закреплённое", style = MaterialTheme.typography.labelLarge)
-                        pins.forEach { e -> Surface(onClick = { open = e }, shape = RoundedCornerShape(12.dp), color = Color(0xFFFFF4D6), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        pins.forEach { e -> Surface(onClick = { open = e }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) { Icon(kind(e.type).third, null, tint = kind(e.type).second); Text("  " + e.title) } } }
                     }
                 }
@@ -221,8 +225,11 @@ private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, colorOf: (St
         Box(Modifier.width(40.dp).padding(top = 12.dp), Alignment.TopCenter) {
             Box(Modifier.size(dot.dp).clip(CircleShape).background(k.second), Alignment.Center) { if (e.imp > 1) Icon(k.third, null, Modifier.size((dot * .55f).dp), tint = Color.White) }
         }
-        Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = when (e.imp) { 3 -> MaterialTheme.colorScheme.primaryContainer; 2 -> MaterialTheme.colorScheme.surfaceContainerHigh; else -> Color.Transparent },
-            modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
+        // one family of colours in light and dark themes alike; the key ones get a stripe of their kind
+        Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = when (e.imp) { 3 -> MaterialTheme.colorScheme.surfaceContainerHighest; 2 -> MaterialTheme.colorScheme.surfaceContainerHigh; else -> Color.Transparent },
+            contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Row(Modifier.height(IntrinsicSize.Min)) {
+            if (e.imp == 3) Box(Modifier.width(4.dp).fillMaxHeight().background(k.second))
             Column(Modifier.padding(horizontal = 12.dp, vertical = if (e.imp == 1) 6.dp else 9.dp)) {
                 Text(e.title, style = if (e.imp == 3) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium, fontWeight = if (e.imp >= 2) FontWeight.SemiBold else FontWeight.Normal)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -232,6 +239,7 @@ private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, colorOf: (St
                     if (e.mine) Badge(containerColor = Color(0xFF00796B)) { Text("моё") }
                     if (e.pinned) Text("★", color = Color(0xFFB08800))
                 }
+            }
             }
         }
     }

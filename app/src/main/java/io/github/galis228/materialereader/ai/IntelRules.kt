@@ -86,9 +86,40 @@ object IntelRules {
      */
     fun seen(r: IRel, viewer: String, sexOf: (String) -> String): Pair<String, String> {
         val (other, kind) = if (r.a == viewer) r.b to r.kind else r.a to inverse(r.kind)
-        val w = word(kind, sexOf(other)) ?: r.label.ifBlank { "связаны" }
+        val w = word(kind, sexOf(other)) ?: otherLabel(r.label)
         return other to w
     }
+
+    /** The AI's own words for an "other" tie, unless they say nothing («вопрос о связи», «неизвестно», «связь»). */
+    private val EMPTY_LABEL = Regex("вопрос|связ|отношени|неизвест|неясн|непонят|unknown|other|другое|\\?", RegexOption.IGNORE_CASE)
+    fun otherLabel(label: String): String = label.trim().takeIf { it.isNotEmpty() && !EMPTY_LABEL.containsMatchIn(it) } ?: "знакомы"
+    fun emptyLabel(label: String) = label.isBlank() || EMPTY_LABEL.containsMatchIn(label)
+
+    /** Edit distance, for names the AI spelled two ways («Голгофский» / «Голгоский»). */
+    fun distance(a: String, b: String): Int {
+        val x = a.lowercase(); val y = b.lowercase()
+        var prev = IntArray(y.length + 1) { it }
+        for (i in 1..x.length) {
+            val cur = IntArray(y.length + 1); cur[0] = i
+            for (j in 1..y.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (x[i - 1] == y[j - 1]) 0 else 1)
+            prev = cur
+        }
+        return prev[y.length]
+    }
+
+    /**
+     * A real family: its name is in someone's name («Голгофский» in «Константин Голгофский»), or two of its people are kin.
+     * Otherwise it's a label the AI made up («Гроф» for unrelated people) — not a family.
+     */
+    fun isRealFamily(family: String, members: List<IPerson>, rels: List<IRel>): Boolean {
+        val stem = family.lowercase().split(' ').last().let { it.take(maxOf(4, it.length - 2)) }
+        if (members.any { p -> (listOf(p.name) + p.aliases).any { n -> n.lowercase().split(' ', '-').any { w -> w.startsWith(stem) } } }) return true
+        val names = members.map { it.name }.toSet()
+        return rels.any { it.a in names && it.b in names && styleOf(it.kind) == "family" }
+    }
+
+    /** Straight quotes from the AI ('Песни о Пингвине', "Пирамида") become «ёлочки». */
+    fun ruQuotes(s: String): String = s.replace(Regex("(^|[\\s(—–-])['\"„“]([^'\"„“”]{1,80})['\"“”]"), "$1«$2»")
 
     // ---------------- people ----------------
 
@@ -114,7 +145,10 @@ object IntelRules {
         if (g.isBlank()) return ""
         families.firstOrNull { it.equals(g, true) }?.let { return it }
         val stem = g.lowercase().take(maxOf(4, g.length - 2))
-        return families.firstOrNull { it.lowercase().startsWith(stem) || g.lowercase().startsWith(it.lowercase().take(maxOf(4, it.length - 2))) } ?: g
+        return families.firstOrNull { it.lowercase().startsWith(stem) || g.lowercase().startsWith(it.lowercase().take(maxOf(4, it.length - 2))) }
+            // a typo of a known family («Голгоский» for «Голгофский»)
+            ?: families.firstOrNull { it.length >= 6 && g.length >= 6 && distance(it, g) <= (if (minOf(it.length, g.length) >= 9) 2 else 1) }
+            ?: g
     }
 
     /** A person's family by surname when the AI didn't give one: «Эцио Аудиторе» with a family «Аудиторе». */

@@ -301,6 +301,8 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var cfg by remember { mutableStateOf(ThemeCfg.of(prefs.getString("themes.cfg", null))) }
     var cfgOpen by remember { mutableStateOf(false) }
+    var focus by remember { mutableStateOf<String?>(null) }
+    var chartOpen by rememberSaveable { mutableStateOf(true) }
     ToolScaffold("Темы и мотивы", bc?.let { "«${it.entry.title}»" } ?: "", "tool-themes", onBack) {
         if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
@@ -312,7 +314,7 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
         val leader = remember(intel.themes.size, last) { (0..last).map { u -> intel.themes.values.maxByOrNull { it.weight[u] ?: 0 }?.takeIf { (it.weight[u] ?: 0) > 0 }?.name } }
         fun col(n: String) = THEME_PALETTE[(colorOf[n] ?: 0) % THEME_PALETTE.size]
         fun toggle(n: String) {
-            if (n in picked) picked = picked - n
+            if (n in picked) { picked = picked - n; if (focus == n) focus = null }
             else { val used = picked.mapNotNull { colorOf[it] }.toSet(); colorOf = colorOf + (n to (THEME_PALETTE.indices.firstOrNull { it !in used } ?: picked.size)); picked = picked + n }
         }
         LaunchedEffect(intel.themes.size) {
@@ -327,16 +329,19 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Сравнение · ${picked.size}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                     IconButton(onClick = { cfgOpen = true }) { Icon(Icons.Rounded.Tune, "Вид графика") }
-                    IconButton(onClick = { picked = emptyList() }) { Icon(Icons.Rounded.Close, "Сбросить сравнение") }
+                    IconButton(onClick = { picked = emptyList(); focus = null }) { Icon(Icons.Rounded.Close, "Сбросить сравнение") }
+                    IconButton(onClick = { chartOpen = !chartOpen }) { Icon(if (chartOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (chartOpen) "Свернуть" else "Развернуть") }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    picked.forEach { n -> InputChip(true, { toggle(n) }, { Text(IntelRulesCap(n)) }, leadingIcon = { Box(Modifier.size(10.dp).background(col(n), CircleShape)) },
-                        trailingIcon = { Icon(Icons.Rounded.Close, "Убрать", Modifier.size(16.dp)) }) }
+                // one row that scrolls; a tap brings a theme forward on the chart, ✕ takes it away
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(picked, key = { it }) { n -> InputChip(focus == n, { focus = if (focus == n) null else n }, { Text(IntelRulesCap(n)) }, leadingIcon = { Box(Modifier.size(10.dp).background(col(n), CircleShape)) },
+                        trailingIcon = { Icon(Icons.Rounded.Close, "Убрать", Modifier.size(18.dp).clip(CircleShape).then(Modifier.clickableNoRipple { toggle(n) })) }) }
                 }
+                AnimatedVisibility(chartOpen) { Column {
                 var hover by remember { mutableStateOf<Int?>(null) }
                 LaunchedEffect(hover) { if (hover != null) { kotlinx.coroutines.delay(2500); hover = null } }
                 val series = picked.mapNotNull { n -> intel.themes[n]?.let { t -> n to (0..last).map { (t.weight[it] ?: 0).toFloat() } } }
-                ThemeChart(series.map { (n, v) -> Triple(IntelRulesCap(n), col(n), v) }, cfg, hover, Modifier.fillMaxWidth().height(cfg.height.dp).padding(top = 6.dp)
+                ThemeChart(series.map { (n, v) -> Triple(IntelRulesCap(n), col(n).copy(alpha = if (focus == null || focus == n) 1f else .22f), v) }.sortedBy { if (it.first == focus?.let(::IntelRulesCap)) 1 else 0 }, cfg, hover, Modifier.fillMaxWidth().height(cfg.height.dp).padding(top = 6.dp)
                     .pointerInput(parts) { detectTapGestures { o -> hover = if (parts <= 1) 0 else (o.x / size.width * (parts - 1)).roundToInt().coerceIn(0, last) } }
                     .pointerInput(parts) { detectHorizontalDragGestures { ch, _ -> hover = if (parts <= 1) 0 else (ch.position.x / size.width * (parts - 1)).roundToInt().coerceIn(0, last) } })
                 hover?.let { h ->
@@ -353,7 +358,10 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
                     Text(intel.units.firstOrNull()?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(intel.units.getOrNull(last)?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                 }
-                Text(themeInsight(intel, series, last), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+                themeInsight(intel, series.filter { focus == null || it.first == focus }, last).forEach { line ->
+                    Text(line, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                } }
             }
         }
         Row(Modifier.fillMaxWidth().padding(16.dp, 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -412,18 +420,28 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
 
 private fun plural(n: Int, one: String, few: String, many: String) = when { n % 10 == 1 && n % 100 != 11 -> one; n % 10 in 2..4 && n % 100 !in 12..14 -> few; else -> many }
 
-/** One line about the picked themes: where each peaks and where they meet. */
-private fun themeInsight(intel: Intel, series: List<Pair<String, List<Float>>>, last: Int): String {
-    if (series.isEmpty()) return ""
-    val peaks = series.joinToString("; ") { (n, v) -> val i = v.indices.maxByOrNull { v[it] } ?: 0; "${IntelRulesCap(n)} — сильнее всего в «${intel.units.getOrNull(i)?.title?.take(28) ?: ""}»" }
-    if (series.size < 2) return "$peaks."
+/** A part's title for a sentence: no quotes of its own, cut at a word, not in the middle of one. */
+private fun shortTitle(t: String?, max: Int = 34): String {
+    val s = (t ?: "").trim().trim('«', '»', '"', '\'', '„', '“', '”').replace(Regex("[«»\"]"), "").trim()
+    if (s.length <= max) return s
+    val cut = s.take(max).substringBeforeLast(' ').trimEnd(',', '.', ':', ';', '—', '-', ' ')
+    return (if (cut.length >= max / 2) cut else s.take(max)) + "…"
+}
+
+/** Short lines about the picked themes: where each is strongest (a few at most) and where they meet. */
+private fun themeInsight(intel: Intel, series: List<Pair<String, List<Float>>>, last: Int): List<String> {
+    if (series.isEmpty()) return emptyList()
+    val lines = series.take(4).map { (n, v) -> val i = v.indices.maxByOrNull { v[it] } ?: 0; "${IntelRulesCap(n)} — сильнее всего в «${shortTitle(intel.units.getOrNull(i)?.title)}»" }.toMutableList()
+    if (series.size > 4) lines += "…и ещё ${series.size - 4} — нажми на тему, чтобы выделить её"
+    if (series.size < 2) return lines
     var best: Triple<String, String, Int>? = null; var bestV = 0f
     for (a in series.indices) for (b in a + 1 until series.size) for (u in 0..last) {
         val m = minOf(series[a].second[u], series[b].second[u])
         if (m >= 2f && m > bestV) { bestV = m; best = Triple(series[a].first, series[b].first, u) }
     }
-    return best?.let { (a, b, u) -> "$peaks. Пересекаются в «${intel.units.getOrNull(u)?.title?.take(28) ?: ""}»: ${a.lowercase()} и ${b.lowercase()}." }
-        ?: "$peaks. Вместе не пересекаются — сменяют друг друга."
+    lines += best?.let { (a, b, u) -> "Пересекаются в «${shortTitle(intel.units.getOrNull(u)?.title)}»: ${a.lowercase()} и ${b.lowercase()}" }
+        ?: "Вместе не пересекаются — сменяют друг друга"
+    return lines
 }
 
 @Composable
@@ -433,9 +451,10 @@ private fun ThemeChart(series: List<Triple<String, Color, List<Float>>>, cfg: Th
     val onC = MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(modifier) {
         val n = series.firstOrNull()?.third?.size ?: return@Canvas
-        val top = if (cfg.names) 14.dp.toPx() else 4.dp.toPx()
-        val h = size.height - top
-        fun X(i: Float) = if (n <= 1) size.width / 2 else size.width * i / (n - 1)
+        val top = if (cfg.names) 18.dp.toPx() else 8.dp.toPx()
+        val h = size.height - top - 2.dp.toPx()
+        val side = 6.dp.toPx(); val w = size.width - side * 2
+        fun X(i: Float) = if (n <= 1) size.width / 2 else side + w * i / (n - 1)
         fun Y(v: Float) = top + h * (1 - v / 3f)
         if (cfg.grid) (1..3).forEach { g -> drawLine(gridC, Offset(0f, Y(g.toFloat())), Offset(size.width, Y(g.toFloat())), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))) }
         when (cfg.type) {
@@ -463,7 +482,7 @@ private fun ThemeChart(series: List<Triple<String, Color, List<Float>>>, cfg: Th
                     for (i in 0 until pts.size - 1) {
                         if (cfg.smooth == 0) lineTo(pts[i + 1].x, pts[i + 1].y) else {
                             val p0 = pts.getOrElse(i - 1) { pts[i] }; val p1 = pts[i]; val p2 = pts[i + 1]; val p3 = pts.getOrElse(i + 2) { p2 }
-                            cubicTo(p1.x + (p2.x - p0.x) / 6, (p1.y + (p2.y - p0.y) / 6).coerceAtMost(Y(0f)), p2.x - (p3.x - p1.x) / 6, (p2.y - (p3.y - p1.y) / 6).coerceAtMost(Y(0f)), p2.x, p2.y)
+                            cubicTo(p1.x + (p2.x - p0.x) / 6, (p1.y + (p2.y - p0.y) / 6).coerceIn(2f, Y(0f)), p2.x - (p3.x - p1.x) / 6, (p2.y - (p3.y - p1.y) / 6).coerceIn(2f, Y(0f)), p2.x, p2.y)
                         }
                     }
                 }

@@ -55,7 +55,11 @@ fun Modifier.sharedTool(key: String): Modifier {
 }
 
 /** What the AI screens of a book need: the book, how far it's read and a safe copy of the intel (reloaded on change). */
-class BookCtx(val entry: BookEntry, val intel: Intel, val readTo: Int)
+class BookCtx(val entry: BookEntry, val intel: Intel, val readTo: Int, val hidden: Boolean = false)
+
+/** The reader chose to see everything the AI read, past their own place (per book). */
+fun spoilersShown(ctx: android.content.Context, bookId: String) = ctx.getSharedPreferences("ai_seen", 0).getBoolean("spoil_$bookId", false)
+fun setSpoilersShown(ctx: android.content.Context, bookId: String, on: Boolean) = ctx.getSharedPreferences("ai_seen", 0).edit().putBoolean("spoil_$bookId", on).apply()
 
 @Composable
 fun rememberBookCtx(bookId: String): BookCtx? {
@@ -64,10 +68,16 @@ fun rememberBookCtx(bookId: String): BookCtx? {
     val books by remember { Library.get(ctx) }.books.collectAsState()
     val entry = books.firstOrNull { it.id == bookId }
     val version by repo.version.collectAsState()
-    val intel by produceState<Intel?>(null, bookId, version) { value = repo.snapshot(bookId) }
+    // nothing past the reader's place, even when the AI has read further — unless they asked to see it
+    val pos = entry?.position ?: 0
+    var reveal by remember(bookId) { mutableStateOf(spoilersShown(ctx, bookId)) }
+    LaunchedEffect(version) { reveal = spoilersShown(ctx, bookId) }
+    val intel by produceState<Pair<Intel, Boolean>?>(null, bookId, version, pos, reveal) {
+        value = repo.snapshot(bookId).let { it to (!reveal && it.cutAt(pos)) }
+    }
     val e = entry ?: return null
-    val i = intel ?: return null
-    return BookCtx(e, i, i.readTo)
+    val (i, hidden) = intel ?: return null
+    return BookCtx(e, i, i.readTo, hidden)
 }
 
 fun toast(ctx: android.content.Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
@@ -210,7 +220,11 @@ fun PersonFixSheet(bookId: String, intel: Intel, name: String, onDismiss: () -> 
                 ListItem(headlineContent = { Text("Переименовать") }, leadingContent = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.clickable { mode = "rename" })
                 ListItem(headlineContent = { Text(if (intel.groupsMode) "Группа" else "Семья или сторона") }, supportingContent = { Text(p.group.ifBlank { "не указана" }) }, leadingContent = { Icon(Icons.Rounded.Groups, null) }, modifier = Modifier.clickable { mode = "family" })
                 ListItem(headlineContent = { Text(if (p.minor) "Не эпизодический" else "Эпизодический") }, supportingContent = { Text(if (p.minor) "Показывать среди всех" else "Свернуть в «Эпизодические»") },
-                    leadingContent = { Icon(Icons.Rounded.VisibilityOff, null) }, modifier = Modifier.clickable { scope.launch { repo.setMinor(bookId, name, !p.minor) }; onDismiss() })
+                    leadingContent = { Icon(Icons.Rounded.VisibilityOff, null) }, modifier = Modifier.clickable { scope.launch { if (p.minor) repo.edit(bookId) { i -> i.people[name]?.cameo = false }; repo.setMinor(bookId, name, !p.minor) }; onDismiss() })
+                ListItem(headlineContent = { Text(if (p.cameo) "Действует в сюжете" else "Только упоминается") },
+                    supportingContent = { Text(if (p.cameo) "Вернуть к персонажам" else "Историческое лицо или знаменитость, на кого лишь ссылаются") },
+                    leadingContent = { Icon(Icons.Rounded.FormatQuote, null) },
+                    modifier = Modifier.clickable { scope.launch { repo.edit(bookId) { i -> i.people[name]?.let { it.cameo = !p.cameo; it.minor = !p.cameo } } }; onDismiss() })
                 ListItem(headlineContent = { Text("Не персонаж", color = MaterialTheme.colorScheme.error) }, supportingContent = { Text("Убрать и больше не добавлять") },
                     leadingContent = { Icon(Icons.Rounded.PersonOff, null, tint = MaterialTheme.colorScheme.error) }, modifier = Modifier.clickable { scope.launch { repo.notPerson(bookId, name) }; onDismiss() })
             }

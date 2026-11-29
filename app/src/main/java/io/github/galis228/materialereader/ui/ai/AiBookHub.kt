@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.galis228.materialereader.ai.Ai
 import io.github.galis228.materialereader.ai.AiHistory
 import io.github.galis228.materialereader.ai.AiNote
@@ -79,6 +80,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
     var asking by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
+    var spoilerAsk by remember { mutableStateOf(false) }
     var auto by remember { mutableStateOf(prefs.getBoolean("auto_$bookId", false)) }
     var cost by remember { mutableStateOf<Double?>(null) }
     var pick by remember { mutableStateOf<String?>(null) }
@@ -156,8 +158,13 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                         Column(Modifier.padding(start = 14.dp).weight(1f)) {
                             Text(bc.entry.author, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             Text("Прочитано ${(bc.entry.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
-                            Text(if (intel.isEmpty) "ИИ ещё не читал эту книгу" else "ИИ знает до: ${intel.units.lastOrNull { it.doneTo > it.start }?.title?.take(30) ?: "—"}",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (intel.isEmpty) "ИИ ещё не читал эту книгу" else "ИИ знает до: ${intel.units.lastOrNull { it.doneTo > it.start }?.title ?: "—"}",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val shown = remember(bookId, bc.hidden) { spoilersShown(ctx, bookId) }
+                            if (bc.hidden) Text("ИИ прочитал дальше тебя — это скрыто", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (bc.hidden || shown) TextButton(onClick = { spoilerAsk = true }, contentPadding = PaddingValues(0.dp)) {
+                                Text(if (shown) "Скрыть то, что дальше моего места" else "Показать всё, что прочитал ИИ")
+                            }
                         }
                     }
                 }
@@ -278,6 +285,14 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
             }
         }
     }
+    if (spoilerAsk) {
+        val shown = spoilersShown(ctx, bookId)
+        AlertDialog(onDismissRequest = { spoilerAsk = false },
+            title = { Text(if (shown) "Скрыть дальнейшее?" else "Показать спойлеры?") },
+            text = { Text(if (shown) "Экраны ИИ снова покажут только то, что ты уже прочитал." else "Персонажи, события и пересказы откроются до места, которое прочитал ИИ, — дальше твоего. Это спойлеры.") },
+            confirmButton = { TextButton(onClick = { setSpoilersShown(ctx, bookId, !shown); spoilerAsk = false; IntelRepo.get(ctx).touch() }) { Text(if (shown) "Скрыть" else "Показать") } },
+            dismissButton = { TextButton(onClick = { spoilerAsk = false }) { Text("Отмена") } })
+    }
     if (confirmForget) AlertDialog(onDismissRequest = { confirmForget = false }, title = { Text("Забыть всё о книге?") },
         text = { Text("Персонажи, хронология, пересказы, справочник и ответы ИИ по этой книге удалятся. Твои заметки к тексту останутся.") },
         confirmButton = { TextButton(onClick = { repo.forget(bookId); AiHistory.get(ctx).removeBook(bookId); confirmForget = false }) { Text("Забыть") } },
@@ -302,8 +317,8 @@ private fun ToolTile(t: Tile, sub: String, modifier: Modifier, onClick: () -> Un
         Column(Modifier.padding(14.dp)) {
             Icon(t.icon, null, tint = t.color)
             Spacer(Modifier.weight(1f))
-            Text(t.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = LocalTextStyle.current.fontSize))
+            Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

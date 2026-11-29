@@ -32,7 +32,9 @@ class IPerson(val name: String, var group: String, var about: String, val aliase
               /** "m", "f" or "" — for «отец / мать», «брат / сестра». */
               var sex: String = "",
               /** An episodic, nameless or one-off figure: kept, but folded away. */
-              var minor: Boolean = false)
+              var minor: Boolean = false,
+              /** A real or famous figure the book only mentions (Сартр, Хуфу): not a character of the story. */
+              var cameo: Boolean = false)
 /**
  * A tie: [b] is [kind] of [a] («Джованни» is "parent" of «Эцио»). The app words it from either side, so no direction mix-ups.
  * [label] is only used for "other" (and old data). [type] is the line style family derived from [kind].
@@ -72,11 +74,36 @@ class Intel(val bookId: String) {
     /** A book without families: people are sorted into groups by meaning, and the tab is called «Группы». */
     /** Where and when the book is set (medieval, modern, space…): the places map is drawn in its style; "" = not known yet. */
     var setting = ""
+    /** Which version of the quality check this book has had: a newer app checks old books once more. */
+    var qualityVersion = 0
     var groupsMode = false
     /** Names from the text already checked by the quality pass (people or not), so they aren't asked about again. */
     val checked = HashSet<String>()
     var updatedAt = 0L
     /** Read up to (exclusive block) — nothing here comes from further on. */
+    /**
+     * Forgets everything past [block] (the reader's place) in this copy: screens show nothing the reader hasn't reached,
+     * even when the AI has read further. Returns true if something was hidden.
+     */
+    fun cutAt(block: Int): Boolean {
+        val u = units.indexOfLast { it.start <= block }.coerceAtLeast(0)
+        if (units.none { it.index > u && it.doneTo > it.start }) return false
+        units.forEach { if (it.index > u) it.doneTo = it.start }
+        people.values.removeAll { it.first > u }
+        people.values.forEach { p -> p.units.removeAll { it > u } }
+        rels.removeAll { it.from > u || it.a !in people || it.b !in people }
+        rels.forEach { r -> r.until?.let { if (it > u) r.until = null } }
+        events.removeAll { it.unit > u }
+        places.values.forEach { p -> p.units.removeAll { it > u } }
+        places.values.removeAll { it.units.isEmpty() }
+        entries.values.removeAll { it.first > u }
+        entries.values.forEach { e -> e.snippets.removeAll { it.first > u } }
+        themes.values.forEach { t -> t.weight.keys.removeAll { it > u }; t.moments.removeAll { it.first > u } }
+        themes.values.removeAll { it.weight.isEmpty() && it.moments.isEmpty() }
+        recaps.keys.removeAll { it > u }
+        return true
+    }
+
     val readTo get() = units.filter { it.doneTo > it.start }.maxOfOrNull { it.doneTo } ?: 0
     fun unitOf(block: Int) = units.lastOrNull { it.start <= block } ?: units.firstOrNull()
     val isEmpty get() = people.isEmpty() && events.isEmpty() && recaps.isEmpty()
@@ -109,13 +136,13 @@ class Intel(val bookId: String) {
 
     // ---- JSON ----
     fun toJson(): JSONObject = JSONObject().apply {
-        put("v", 3); put("updated", updatedAt); put("spent", spent); put("model", model); put("gm", groupsMode); put("st", setting); put("ck", JSONArray(checked.toList()))
+        put("v", 3); put("updated", updatedAt); put("spent", spent); put("model", model); put("gm", groupsMode); put("st", setting); put("qv", qualityVersion); put("ck", JSONArray(checked.toList()))
         put("fam", JSONArray(families))
         put("sameP", JSONObject(samePeople as Map<*, *>)); put("notP", JSONArray(notPeople.toList()))
         put("sameL", JSONObject(samePlaces as Map<*, *>)); put("notL", JSONArray(notPlaces.toList()))
         put("units", JSONArray(units.map { JSONObject().put("i", it.index).put("t", it.title).put("s", it.start).put("e", it.end).put("d", it.doneTo).put("rn", it.renamed) }))
         put("people", JSONArray(people.values.map { p -> JSONObject().put("n", p.name).put("g", p.group).put("a", p.about).put("al", JSONArray(p.aliases.toList()))
-            .put("f", p.first).put("m", p.mentions).put("u", JSONArray(p.units.toList())).put("sc", p.scene).put("note", p.note).put("sx", p.sex).put("mn", p.minor) }))
+            .put("f", p.first).put("m", p.mentions).put("u", JSONArray(p.units.toList())).put("sc", p.scene).put("note", p.note).put("sx", p.sex).put("mn", p.minor).put("cm", p.cameo) }))
         put("rels", JSONArray(rels.map { r -> JSONObject().put("a", r.a).put("b", r.b).put("l", r.label).put("t", r.type).put("f", r.from).put("un", r.until ?: -1).put("mine", r.mine).put("k", r.kind) }))
         put("events", JSONArray(events.map { e -> JSONObject().put("id", e.id).put("u", e.unit).put("t", e.title).put("d", e.text).put("k", e.type).put("i", e.imp)
             .put("p", JSONArray(e.people)).put("date", e.date).put("y", e.year ?: JSONObject.NULL).put("mine", e.mine).put("pin", e.pinned).put("gone", e.gone) }))
@@ -137,7 +164,7 @@ class Intel(val bookId: String) {
         fun fromJson(id: String, o: JSONObject): Intel = Intel(id).apply {
             updatedAt = o.optLong("updated"); spent = o.optDouble("spent", 0.0).takeIf { !it.isNaN() } ?: 0.0; model = o.optString("model")
             families += o.optJSONArray("fam").strings()
-            groupsMode = o.optBoolean("gm"); setting = o.optString("st"); checked += o.optJSONArray("ck").strings()
+            groupsMode = o.optBoolean("gm"); setting = o.optString("st"); qualityVersion = o.optInt("qv"); checked += o.optJSONArray("ck").strings()
             o.optJSONObject("sameP")?.let { m -> m.keys().forEach { k -> samePeople[k] = m.optString(k) } }
             notPeople += o.optJSONArray("notP").strings()
             o.optJSONObject("sameL")?.let { m -> m.keys().forEach { k -> samePlaces[k] = m.optString(k) } }
@@ -145,7 +172,7 @@ class Intel(val bookId: String) {
             o.optJSONArray("units")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { u -> units += IUnit(u.getInt("i"), u.optString("t"), u.getInt("s"), u.getInt("e"), u.optInt("d", u.getInt("s")), u.optBoolean("rn")) } }
             o.optJSONArray("people")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { p ->
                 people[p.getString("n")] = IPerson(p.getString("n"), p.optString("g"), p.optString("a"), p.optJSONArray("al").strings().toMutableSet(), p.optInt("f"), p.optInt("m"),
-                    p.optJSONArray("u").ints().toMutableSet(), p.optString("sc"), p.optString("note"), p.optString("sx"), p.optBoolean("mn")) } }
+                    p.optJSONArray("u").ints().toMutableSet(), p.optString("sc"), p.optString("note"), p.optString("sx"), p.optBoolean("mn"), p.optBoolean("cm")) } }
             o.optJSONArray("rels")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { r ->
                 rels += IRel(r.getString("a"), r.getString("b"), r.optString("l"), r.optString("t", "other"), r.optInt("f"), r.optInt("un", -1).takeIf { it >= 0 }, r.optBoolean("mine"), r.optString("k")) } }
             o.optJSONArray("events")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { e ->
@@ -213,6 +240,7 @@ class IntelRepo private constructor(private val ctx: Context) {
     suspend fun snapshot(id: String, series: Boolean = true): Intel = withContext(Dispatchers.Default) {
         suspend fun copy(x: String): Intel { val live = get(x); val json = lock.withLock { live.toJson().toString() }; return Intel.fromJson(x, JSONObject(json)) }
         val me = copy(id)
+        repairIfOld(id, get(id))
         if (!series || !seriesMemory) return@withContext me
         combine(me, previousVolumes(id).map { copy(it) })
     }
@@ -232,6 +260,9 @@ class IntelRepo private constructor(private val ctx: Context) {
         }
         _version.value++
     }
+
+    /** Screens reload (a display setting changed). */
+    fun touch() { _version.value++ }
 
     fun forget(id: String) {
         jobs.remove(id)?.cancel(); cache[id] = Intel(id) // an empty one, so a stopping job cannot write the old data back
@@ -461,7 +492,7 @@ class IntelRepo private constructor(private val ctx: Context) {
         }
         val stemOf = lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(14).associate { it.name to (TextFacts.nameStems(it.name).lastOrNull() ?: "") } }
         val pairs = TextFacts.together(paras, stemOf.values.filter { it.isNotBlank() })
-        class Gap(val missing: List<TextFacts.Candidate>, val lonely: List<Pair<String, String>>, val weak: List<String>, val groups: Boolean)
+        class Gap(val missing: List<TextFacts.Candidate>, val lonely: List<Pair<String, String>>, val weak: List<String>, val groups: Boolean, val cameos: Boolean)
         val gap = lock.withLock {
             val known = intel.people.values.flatMap { p -> (listOf(p.name) + p.aliases).flatMap { TextFacts.nameStems(it) } }.toSet()
             val topC = cands.firstOrNull()?.count ?: 0
@@ -479,11 +510,12 @@ class IntelRepo private constructor(private val ctx: Context) {
                 p.name to o
             }.take(6)
             val weak = main.filter { TextFacts.weakAbout(it.about) }.map { it.name }.take(8)
-            val fam = intel.people.values.filter { it.group.isNotBlank() }.groupingBy { it.group }.eachCount().count { it.value >= 2 }
+            // only real families count: a label the AI made up for unrelated people is not one
+            val fam = intel.people.values.filter { it.group.isNotBlank() }.groupBy { it.group }.count { (g, m) -> m.size >= 2 && IntelRules.isRealFamily(g, m, intel.rels) }
             val groups = !intel.groupsMode && intel.people.size >= 6 && fam < 2
-            Gap(missing, lonely, weak, groups)
+            Gap(missing, lonely, weak, groups, intel.qualityVersion < QUALITY_VERSION && intel.people.size >= 4)
         }
-        if (gap.missing.isEmpty() && gap.lonely.isEmpty() && gap.weak.isEmpty() && !gap.groups) { save(intel); return }
+        if (gap.missing.isEmpty() && gap.lonely.isEmpty() && gap.weak.isEmpty() && !gap.groups && !gap.cameos) { lock.withLock { intel.qualityVersion = QUALITY_VERSION }; save(intel); return }
         fun around(name: String, n: Int): String = TextFacts.positions(idx, name).take(n)
             .joinToString(" … ") { k -> text.substring(maxOf(0, k - 140), minOf(text.length, k + 160)).replace('\n', ' ') }
         val known = lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(40).joinToString("; ") { it.name } }
@@ -505,6 +537,10 @@ class IntelRepo private constructor(private val ctx: Context) {
             if (gap.weak.isNotEmpty()) {
                 append("\nНЕТ ОПИСАНИЯ → about (кто это для сюжета, 6–15 слов, без слова «персонаж»)\n")
                 gap.weak.forEach { n -> append("• ").append(n).append(": ").append(around(n, 1).take(320)).append("\n") }
+            }
+            if (gap.cameos) {
+                append("\nКТО ИЗ НИХ ЛИШЬ УПОМИНАЕТСЯ — реальные исторические лица, знаменитости, писатели, философы, боги, на кого ссылаются, но кто сам не действует в сюжете книги → mentioned\n")
+                append(lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(50).joinToString("; ") { "${it.name} — ${it.about.take(50)}" } }).append("\n")
             }
             if (gap.groups) append("\nСЕМЕЙ В КНИГЕ НЕТ — разложи людей на 3–6 групп по смыслу (например «Главный герой и близкие», «Исторические лица», «Собеседники», «Учёные») → groups\n").append(groupList).append("\n")
         }
@@ -528,6 +564,7 @@ class IntelRepo private constructor(private val ctx: Context) {
                         sex = p.optString("sx").lowercase().takeIf { it == "m" || it == "f" } ?: "")
                 }
                 o.optJSONArray("not").strs().forEach { intel.checked += it }
+                o.optJSONArray("mentioned").strs().forEach { n -> intel.person(n)?.let { p -> p.cameo = true; p.minor = true } }
                 o.optJSONArray("rels").objs().forEach { r ->
                     val a = intel.people[canonical(intel, r.optString("a"))]; val b = intel.people[canonical(intel, r.optString("b"))]
                     addRel(intel, maxOf(a?.first ?: 0, b?.first ?: 0), r)
@@ -540,8 +577,26 @@ class IntelRepo private constructor(private val ctx: Context) {
                 }
                 IntelTidy.tidy(intel, bookTitle, author)
             }
+            intel.qualityVersion = QUALITY_VERSION
         }
         save(intel)
+    }
+
+    private val repairTried = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * A book the AI read with an older app gets the newer check once (families, people only mentioned, gaps):
+     * one small request, in the background, when its screens are opened.
+     */
+    private fun repairIfOld(id: String, live: Intel) {
+        if (live.isEmpty || live.qualityVersion >= QUALITY_VERSION || jobs[id]?.isActive == true || !repairTried.add(id)) return
+        scope.launch {
+            runCatching {
+                val book = Library.get(ctx).open(id)
+                val (t, a) = meta(id)
+                quality(live, book, bookModel(id)?.let { Ai.get(ctx).resolve(it) }, t, a)
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        }
     }
 
     private suspend fun cleanup(id: String, intel: Intel, override: ModelRef?, bookTitle: String, author: String) {
@@ -832,18 +887,21 @@ class IntelRepo private constructor(private val ctx: Context) {
             "Имена персонажей пиши в полной форме, как в списке известных; новых добавляй, только если они действуют или важны."
         private const val SCHEMA_PEOPLE = "\"people\": [{\"n\":\"Полное имя, как в книге\",\"sx\":\"m|f\",\"g\":\"ФАМИЛИЯ рода или сторона: «Аудиторе», «Пацци», «шайка Вьери», «Медичи». НЕ роль: не «друг», «слуга», «доктор», «семья»; если ни к кому не относится — пусто\",\"a\":\"кто это для сюжета, 6–15 слов, без слова «персонаж» («Старший брат Эцио, весельчак и задира»)\",\"al\":[\"другие имена и прозвища, в т.ч. «мать Эцио»\"],\"sc\":\"если появляется впервые — сцена появления одной фразой\"}]. Только люди с именем, которые действуют; безымянных («незнакомец», «стражник») и автора книги не добавляй,\n" +
             "\"rels\": [{\"a\":\"Имя\",\"b\":\"Имя\",\"k\":\"кем b приходится a: parent|child|sibling|spouse|betrothed|love|relative|friend|ally|mentor|student|master|servant|colleague|rival|enemy|other\",\"l\":\"только для other: 1–3 слова\"}]. Пример: отец Эцио — Джованни → {\"a\":\"Эцио Аудиторе\",\"b\":\"Джованни Аудиторе\",\"k\":\"parent\"}. «Упоминает», «говорит о» — не связь,\n"
-        private const val SCHEMA_EVENTS = "\"events\": [{\"t\":\"событие, до 8 слов\",\"d\":\"1–2 предложения\",\"k\":\"meet|love|family|battle|death|conflict|turn\",\"i\":1-3 (важность),\"p\":[\"участники\"],\"date\":\"когда в мире книги, только если ясно из текста, иначе пусто\",\"y\":год числом или null}]. Каждое событие один раз, без пересказа одного и того же разными словами,\n"
+        private const val SCHEMA_EVENTS = "\"events\": [{\"t\":\"событие, до 8 слов\",\"d\":\"1–2 предложения\",\"k\":\"meet (первая встреча двух и более людей) | love | family | battle | death | conflict | turn (открытие, решение, перемена, всё остальное)\",\"i\":1-3 (важность),\"p\":[\"участники\"],\"date\":\"когда в мире книги, только если ясно из текста, иначе пусто\",\"y\":год числом или null}]. Каждое событие один раз, без пересказа одного и того же разными словами,\n"
         private const val SCHEMA_PLACES = "\"places\": [{\"n\":\"место с собственным названием («палаццо Веккьо», «река Арно»); не общие слова вроде «сад», «улица», «башня»\",\"a\":\"что это, одна фраза\",\"p\":[\"кто там бывает в этом куске\"]}],\n"
         private const val SCHEMA_ENTRIES = "\"glossary\": [{\"n\":\"понятие, предмет, организация, существо, место или трудное слово (не люди)\",\"s\":\"place|idea|thing|org|beast|word\",\"a\":\"определение одной-двумя фразами\",\"al\":[\"другие названия\"],\"r\":[\"связанные понятия\"],\"p\":[\"связанные персонажи\"]}],\n"
         private const val SCHEMA_THEMES = "\"themes\": [{\"n\":\"тема или повторяющийся образ (1–3 слова)\",\"k\":\"theme — идея (месть, власть, семья) | motif — повторяющийся предмет или образ (кольцо, птица, огонь)\",\"w\":1-3 насколько важна в этом куске (1 мельком, 2 заметна, 3 важна),\"d\":\"что это в книге, одна фраза\",\"x\":\"конкретная сцена этого куска, где тема проявляется, одна фраза (не «упоминается в тексте»)\",\"p\":[\"связанные персонажи\"]}],\n"
         private const val SCHEMA_RECAP = "\"recap\": {\"line\":\"суть куска одной фразой\",\"kid\":\"то же простыми словами для ребёнка\",\"d\":\"пересказ 3–5 предложений\",\"who\":[\"кто впервые появился\"],\"ch\":[\"что изменилось, коротко\"],\"open\":\"открытый вопрос, который оставляет кусок\",\"key\":\"ключевой момент, до 8 слов\",\"quote\":\"одна короткая дословная цитата из текста\",\"q\":{\"q\":\"вопрос на понимание\",\"o\":[\"верный ответ\",\"неверный\",\"неверный\"]}}\n"
 
+        /** Bump when the quality check learns something new: books read before get it once. */
+        private const val QUALITY_VERSION = 2
         private const val QUALITY = "Ты проверяешь данные о персонажах книги по отрывкам текста. Отвечай ТОЛЬКО одним JSON-объектом без markdown. Ключи:\n" +
             "\"people\": [{\"n\":\"полное имя\",\"sx\":\"m|f\",\"g\":\"семья или сторона, если есть\",\"a\":\"кто это для сюжета, 6–15 слов, без слова «персонаж»\",\"al\":[\"другие имена\"]}] — только люди (и разумные существа) из списка частых имён,\n" +
             "\"not\": [\"слово\"] — частые имена, которые не люди (места, названия, предметы),\n" +
             "\"rels\": [{\"a\":\"Имя\",\"b\":\"Имя\",\"k\":\"кем b приходится a: parent|child|sibling|spouse|betrothed|love|relative|friend|ally|mentor|student|master|servant|colleague|rival|enemy|other\",\"l\":\"только для other: 1–3 слова\"}],\n" +
             "\"about\": {\"имя\":\"кто это для сюжета\"},\n" +
-            "\"groups\": {\"имя\":\"группа по смыслу\"} — только если просят.\n" +
+            "\"groups\": {\"имя\":\"группа по смыслу\"} — только если просят,\n" +
+            "\"mentioned\": [\"имя\"] — только если просят: кто лишь упоминается и не действует в сюжете.\n" +
             "Опирайся только на отрывки и список. Чего не видно — не пиши."
 
         private const val CLEANUP = "Ты наводишь порядок в списках по книге. Отвечай ТОЛЬКО одним JSON-объектом без markdown. Ключи:\n" +

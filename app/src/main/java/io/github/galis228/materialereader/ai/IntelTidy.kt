@@ -71,6 +71,9 @@ object IntelTidy {
     fun dedupeRels(i: Intel) {
         i.rels.forEach { r -> if (r.kind.isBlank()) r.kind = IntelRules.kindFromLabel(r.label, r.type); r.type = IntelRules.styleOf(r.kind) }
         i.rels.removeAll { !it.mine && it.kind == "other" && !IntelRules.isTie(it.label) }
+        // a pair with a real tie doesn't also need a vague one («вопрос о связи» next to «друг»)
+        val realPairs = i.rels.filter { it.kind != "other" && it.until == null }.map { listOf(it.a, it.b).sorted() }.toSet()
+        i.rels.removeAll { !it.mine && it.kind == "other" && listOf(it.a, it.b).sorted() in realPairs }
         val seen = HashMap<String, IRel>()
         val drop = HashSet<IRel>()
         // newest first, so a later, more precise tie wins over an older one of the same style
@@ -100,16 +103,25 @@ object IntelTidy {
             if (p.sex.isBlank()) p.sex = IntelRules.guessSex(p.name)
             p.about = cap(p.about)
         }
-        // families: the book's list from groups that more than a passing figure has
+        // families: the book's list from groups that more than a passing figure has;
+        // the same family spelled two ways («Голгофский» / «Голгоский») becomes one — the more common spelling wins
         val groups = i.people.values.filter { it.group.isNotBlank() }.groupingBy { it.group }.eachCount()
-        groups.keys.forEach { g -> if (i.families.none { it.equals(g, true) }) i.families += g }
+        groups.entries.sortedByDescending { it.value }.forEach { (g, _) ->
+            if (i.families.none { it.equals(g, true) } && IntelRules.matchFamily(g, i.families) == g) i.families += g
+        }
+        i.families.toList().forEach { f -> val other = i.families.firstOrNull { it != f && IntelRules.matchFamily(f, listOf(it)) == it }; if (other != null && groups[f] ?: 0 <= groups[other] ?: 0) i.families.remove(f) }
         i.people.values.forEach { p ->
             p.group = IntelRules.matchFamily(p.group, i.families)
             if (p.group.isBlank()) p.group = IntelRules.familyBySurname(p.name, i.families)
         }
         val top = i.people.values.maxOfOrNull { it.mentions } ?: 0
         i.people.values.forEach { p -> if (IntelRules.looksNameless(p.name) && p.mentions <= maxOf(3, top / 20)) p.minor = true }
+        i.people.values.forEach { p -> if (p.cameo) p.minor = true }
         dedupeRels(i)
+        // a «family» whose name is in no one's name and whose people aren't kin is a label the AI made up: not a family
+        if (!i.groupsMode) i.people.values.filter { it.group.isNotBlank() }.groupBy { it.group }.forEach { (g, members) ->
+            if (!IntelRules.isRealFamily(g, members, i.rels)) { members.forEach { it.group = "" }; i.families.remove(g) }
+        }
         // the same person under a descriptive name: «мать Эцио» when «Мария Аудиторе» is Эцио's mother
         i.people.values.filter { it.name.first().isLowerCase() }.toList().forEach { d ->
             val m = Regex("^(мать|отец|брат|сестра|сын|дочь|жена|муж)\\s+(.+)$", RegexOption.IGNORE_CASE).find(d.name) ?: return@forEach
@@ -138,7 +150,10 @@ object IntelTidy {
         // events
         i.events.forEachIndexed { k, e ->
             val d = cleanDate(e.date)
-            if (d != e.date || e.title != cap(e.title) || e.text != cap(e.text)) i.events[k] = IEvent(e.id, e.unit, cap(e.title), cap(e.text), e.type, e.imp, e.people, d, e.year, e.mine, e.pinned, e.gone)
+            val title = IntelRules.ruQuotes(cap(e.title)); val text = IntelRules.ruQuotes(cap(e.text))
+            // «встреча» needs two people; one person doing something is a turn of the story
+            val type = if (!e.mine && e.type == "meet" && e.people.size < 2) "turn" else e.type
+            if (d != e.date || e.title != title || e.text != text || type != e.type) i.events[k] = IEvent(e.id, e.unit, title, text, type, e.imp, e.people, d, e.year, e.mine, e.pinned, e.gone)
         }
         val gone = HashSet<Long>()
         i.events.filter { !it.gone && !it.mine }.groupBy { it.unit }.values.forEach { list ->
@@ -154,8 +169,33 @@ object IntelTidy {
         i.events.removeAll { it.id in gone }
         // themes: if every theme came out as a motif, the AI misread the field (before 0.12) — they're themes
         if (i.themes.size >= 3 && i.themes.values.all { it.motif }) i.themes.values.forEach { it.motif = false }
-        i.themes.values.forEach { it.desc = cap(it.desc) }
-        i.entries.values.forEach { it.def = cap(it.def) }
-        i.recaps.values.forEach { it.line = cap(it.line); it.details = cap(it.details) }
+        mergeThemes(i)
+        i.themes.values.forEach { it.desc = IntelRules.ruQuotes(cap(it.desc)) }
+        i.entries.values.forEach { it.def = IntelRules.ruQuotes(cap(it.def)) }
+        i.people.values.forEach { it.about = IntelRules.ruQuotes(it.about) }
+        i.recaps.values.forEach { it.line = IntelRules.ruQuotes(cap(it.line)); it.details = IntelRules.ruQuotes(cap(it.details)); it.open = IntelRules.ruQuotes(it.open) }
+    }
+
+    /** Words that say nothing about which theme it is: «Оккультные темы» and «Магия и оккультизм» share «оккульт», not «тема». */
+    private val THEME_FILLER = setOf("тема", "темы", "образ", "образы", "мотив", "мотивы", "человек", "человека", "жизнь", "жизни", "поиск", "поиски", "природа", "роль", "сила", "мира", "мир")
+
+    /** The same theme under two names («Оккультные темы» / «Магия и оккультизм») becomes one. */
+    fun mergeThemes(i: Intel) {
+        fun stems(n: String) = n.lowercase().split(Regex("[^\\p{L}]+")).filter { it.length >= 6 && it !in THEME_FILLER }.map { it.take(6) }.toSet()
+        val list = i.themes.values.sortedByDescending { it.weight.values.sum() + it.moments.size }
+        val gone = HashSet<String>()
+        for (a in list) {
+            if (a.name in gone) continue
+            for (b in list) {
+                if (b === a || b.name in gone || b.motif != a.motif) continue
+                if ((stems(a.name) intersect stems(b.name)).isEmpty()) continue
+                b.weight.forEach { (u, w) -> a.weight[u] = maxOf(a.weight[u] ?: 0, w) }
+                b.moments.filter { m -> a.moments.none { it.first == m.first } }.forEach { a.moments += it }
+                a.people += b.people
+                if (a.desc.isBlank()) a.desc = b.desc
+                gone += b.name
+            }
+        }
+        gone.forEach { i.themes.remove(it) }
     }
 }
