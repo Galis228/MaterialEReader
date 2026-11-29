@@ -241,6 +241,18 @@ class MainActivity : ComponentActivity() {
         if (type?.startsWith("image/") == true) incomingImage = uri else incoming = uri
     }
 
+    /** When Android needs memory: the pictures, laid-out pages, a parsed book kept for reopening and an idle on-device model go first. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) io.github.galis228.materialereader.ui.BookImages.clear()
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            io.github.galis228.materialereader.ui.clearPageCache()
+            io.github.galis228.materialereader.ui.LocalCovers.clear()
+            io.github.galis228.materialereader.data.Library.get(this).dropCache()
+            io.github.galis228.materialereader.ai.Ai.get(this).local.trim()
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (VolumeKeys.enabled) when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> { VolumeKeys.emit(1); return true }

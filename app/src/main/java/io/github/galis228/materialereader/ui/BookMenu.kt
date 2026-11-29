@@ -338,7 +338,8 @@ fun RemoteImage(url: String, modifier: Modifier) {
 fun SharedCoverDialog(image: Uri, targetId: String?, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val library = Library.get(ctx)
-    val books = library.books.value.sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+    val all by library.books.collectAsState()
+    val books = remember(all) { all.sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) } }
     val scope = rememberCoroutineScope()
     fun apply(id: String) = scope.launch {
         val bytes = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(image)?.use { it.readBytes() } }.getOrNull() }

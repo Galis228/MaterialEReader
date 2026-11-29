@@ -189,6 +189,9 @@ class LocalEngine(private val ctx: Context) {
 
     suspend fun release() { unloadJob?.cancel(); cancel(); genLock.withLock { loadLock.withLock { unloadLocked() } } }
 
+    /** Low memory: drop the model now unless it is answering (the next request loads it again). */
+    fun trim() { if (!genLock.isLocked && (gg != 0L || lt != null)) scope.launch { if (!genLock.isLocked) release() } }
+
     private fun scheduleUnload() {
         unloadJob?.cancel()
         unloadJob = scope.launch { delay(120_000); if (!genLock.isLocked) release() }

@@ -4,6 +4,7 @@ package io.github.galis228.materialereader.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -60,7 +61,7 @@ fun QuotesScreen(onBack: () -> Unit, onOpenAt: (String, Int, Int) -> Unit) {
                 items(byBook.entries.toList(), key = { it.key }) { (id, l) -> FilterChip(book == id, { book = if (book == id) null else id }, { Text("${l[0].title.take(24)} · ${l.size}") }) }
             }
             LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(shown, key = { "${it.bookId}:${it.at}" }) { x ->
+                itemsIndexed(shown, key = { i, it -> "${it.bookId}:${it.at}:${it.block}:${it.start}:$i" }) { _, x ->
                     ElevatedCard(onClick = { onOpenAt(x.bookId, x.block, x.start) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(14.dp)) {
                             Text("«${x.text}»", fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodyLarge)

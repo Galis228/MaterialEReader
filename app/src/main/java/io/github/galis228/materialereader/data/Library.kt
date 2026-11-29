@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -97,7 +98,13 @@ class Library private constructor(private val ctx: Context) {
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
-    private var cached: Pair<String, ParsedBook>? = null
+    @Volatile private var cached: Pair<String, ParsedBook>? = null
+    /** Lives as long as the app: position saves that must finish even when the reader screen is gone. */
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var saveJob: kotlinx.coroutines.Job? = null
+
+    /** Frees the parsed book kept for a quick reopen (on low memory). */
+    fun dropCache() { cached = null }
 
     fun coverFile(id: String) = File(coversDir, "$id.png")
     fun bookFile(e: BookEntry) = File(dir, e.fileName)
@@ -109,9 +116,69 @@ class Library private constructor(private val ctx: Context) {
     suspend fun import(uri: Uri, sourceUri: String? = null): Result<BookEntry> = withContext(Dispatchers.IO) {
         runCatching {
             val name = displayName(uri) ?: "book"
-            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Не удалось открыть файл")
-            importBytes(bytes, name, sourceUri).getOrThrow()
+            // copied to a file first: a big comic or PDF never has to fit in memory
+            val tmp = File(dir, ".import-${UUID.randomUUID()}")
+            try {
+                ctx.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it, 256 * 1024) } } ?: error("Не удалось открыть файл")
+                val format = detectFile(tmp, name) ?: error("Формат не поддерживается")
+                if (format.isComic) {
+                    val id = UUID.randomUUID().toString()
+                    val fileName = "$id.${format.ext}"
+                    val file = File(dir, fileName)
+                    if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+                    addComic(file, format, id, fileName, name, sourceUri)
+                } else importBytes(tmp.readBytes(), name, sourceUri).getOrThrow()
+            } finally { tmp.delete() }
         }
+    }
+
+    /** The format of a file on disk, reading only its start (and a zip's list of names). */
+    private fun detectFile(file: File, name: String): BookFormat? {
+        BookFormat.fromName(name)?.let { return it }
+        val head = file.inputStream().use { i -> ByteArray(4096).let { b -> b.copyOf(maxOf(0, i.read(b))) } }
+        if (head.size > 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()) {
+            if ("application/epub+zip" in String(head, 0, minOf(head.size, 200), Charsets.ISO_8859_1)) return BookFormat.EPUB
+            return runCatching {
+                java.util.zip.ZipFile(file).use { z ->
+                    val names = z.entries().asSequence().map { it.name.lowercase() }.toList()
+                    when {
+                        names.any { it.endsWith(".fb2") } -> BookFormat.FB2_ZIP
+                        "meta-inf/container.xml" in names -> BookFormat.EPUB
+                        names.any { ComicArchive.isImage(it) } -> BookFormat.CBZ
+                        else -> null
+                    }
+                }
+            }.getOrNull()
+        }
+        return BookParser.detect(head, name)
+    }
+
+    /** Adds a comic already copied to [file]; a PDF with a real text layer is added as a text book instead. */
+    private suspend fun addComic(file: File, format: BookFormat, id: String, fileName: String, name: String, sourceUri: String?): BookEntry {
+        try {
+            // a PDF with a real text layer is a book, not pictures: fonts, reflow and the AI work in it
+            if (format == BookFormat.PDF && io.github.galis228.materialereader.parse.PdfText.supported) {
+                val text = runCatching { io.github.galis228.materialereader.parse.PdfText.extract(file) }.getOrDefault("")
+                val (pageCount, cover) = runCatching { ComicArchive.open(file, format).use { c -> c.pages.size to if (text.length >= 1500) c.page(0) else null } }.getOrDefault(1 to null)
+                if (text.length >= 1500 && text.length / pageCount.coerceAtLeast(1) >= 400) {
+                    file.delete()
+                    val b = importBytes(text.toByteArray(), name.substringBeforeLast('.') + ".txt", sourceUri).getOrThrow()
+                    if (cover != null && !b.hasCover && saveCover(b.id, cover)) editBook(b.id) { it.copy(hasCover = true, coverRev = System.currentTimeMillis()) }
+                    return entry(b.id) ?: b
+                }
+            }
+            val entry = ComicArchive.open(file, format).use { comic ->
+                val info = ComicArchive.comicInfo(file, format)
+                val title = info["Title"]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').replace('_', ' ')
+                val hasCover = saveCover(id, comic.page(0))
+                val ser = info["Series"]?.takeIf { it.isNotBlank() }?.let { it to (info["Number"]?.toFloatOrNull() ?: 0f) } ?: ComicArchive.seriesOf(title)
+                val manga = info["Manga"]?.equals("YesAndRightToLeft", true) == true
+                BookEntry(id, title, info["Writer"].orEmpty(), format, fileName, hasCover, comic.pages.size, 0, sourceUri = sourceUri,
+                    series = ser?.first ?: "", seriesIndex = ser?.second ?: 0f, rtl = if (manga) 2 else 0)
+            }
+            mutex.withLock { _books.update { listOf(entry) + it }; save() }
+            return entry
+        } catch (e: Throwable) { file.delete(); throw e }
     }
 
     suspend fun importBytes(bytes: ByteArray, name: String, sourceUri: String? = null): Result<BookEntry> = withContext(Dispatchers.IO) {
@@ -123,29 +190,7 @@ class Library private constructor(private val ctx: Context) {
             val entry: BookEntry
             if (format.isComic) {
                 file.writeBytes(bytes)
-                try {
-                    // a PDF with a real text layer is a book, not pictures: fonts, reflow and the AI work in it
-                    if (format == io.github.galis228.materialereader.parse.BookFormat.PDF && io.github.galis228.materialereader.parse.PdfText.supported) {
-                        val text = runCatching { io.github.galis228.materialereader.parse.PdfText.extract(file) }.getOrDefault("")
-                        val pageCount = runCatching { ComicArchive.open(file, format).use { it.pages.size } }.getOrDefault(1).coerceAtLeast(1)
-                        if (text.length >= 1500 && text.length / pageCount >= 400) {
-                            val cover = runCatching { ComicArchive.open(file, format).use { it.page(0) } }.getOrNull()
-                            file.delete()
-                            val b = importBytes(text.toByteArray(), name.substringBeforeLast('.') + ".txt", sourceUri).getOrThrow()
-                            if (cover != null && !b.hasCover && saveCover(b.id, cover)) editBook(b.id) { it.copy(hasCover = true, coverRev = System.currentTimeMillis()) }
-                            return@runCatching entry(b.id) ?: b
-                        }
-                    }
-                    ComicArchive.open(file, format).use { comic ->
-                        val info = ComicArchive.comicInfo(file, format)
-                        val title = info["Title"]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').replace('_', ' ')
-                        val hasCover = saveCover(id, comic.page(0))
-                        val ser = info["Series"]?.takeIf { it.isNotBlank() }?.let { it to (info["Number"]?.toFloatOrNull() ?: 0f) } ?: ComicArchive.seriesOf(title)
-                        val manga = info["Manga"]?.equals("YesAndRightToLeft", true) == true
-                        entry = BookEntry(id, title, info["Writer"].orEmpty(), format, fileName, hasCover, comic.pages.size, 0, sourceUri = sourceUri,
-                            series = ser?.first ?: "", seriesIndex = ser?.second ?: 0f, rtl = if (manga) 2 else 0)
-                    }
-                } catch (e: Throwable) { file.delete(); throw e }
+                return@runCatching addComic(file, format, id, fileName, name, sourceUri)
             } else {
                 val book = BookParser.parse(bytes, name, format)
                 if (book.blocks.isEmpty()) error("В книге не найден текст")
@@ -181,22 +226,31 @@ class Library private constructor(private val ctx: Context) {
                 }
                 return out.sortedWith { a, b -> NaturalOrder.compare(a.second, b.second) }
             }
-            fun pack(docId: String): ByteArray? {
+            // pages are streamed into the CBZ on disk one by one: a thick volume never sits in memory
+            suspend fun pack(docId: String, title: String): BookEntry? {
                 val imgs = children(docId).filter { ComicArchive.isImage(it.second) }
                 if (imgs.isEmpty()) return null
-                return ComicArchive.zipImages(imgs.map { (id, name, _) ->
-                    name to (cr.openInputStream(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id))?.use { it.readBytes() } ?: ByteArray(0))
-                })
+                val id = UUID.randomUUID().toString()
+                val fileName = "$id.${BookFormat.CBZ.ext}"
+                val file = File(dir, fileName)
+                java.util.zip.ZipOutputStream(file.outputStream().buffered()).use { z ->
+                    z.setLevel(0)
+                    imgs.forEachIndexed { i, (docIdImg, n, _) ->
+                        z.putNextEntry(java.util.zip.ZipEntry("%05d_".format(i) + n.substringAfterLast('/')))
+                        cr.openInputStream(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docIdImg))?.use { it.copyTo(z) }
+                        z.closeEntry()
+                    }
+                }
+                return addComic(file, BookFormat.CBZ, id, fileName, "$title.cbz", null)
             }
             val rootId = android.provider.DocumentsContract.getTreeDocumentId(tree)
             val rootName = rootId.substringAfterLast(':').substringAfterLast('/').ifEmpty { "Манга" }
             val added = ArrayList<BookEntry>()
-            pack(rootId)?.let { added += importBytes(it, "$rootName.cbz").getOrThrow() }
+            pack(rootId, rootName)?.let { added += it }
             if (added.isEmpty()) {
                 val dirs = children(rootId).filter { it.third == android.provider.DocumentsContract.Document.MIME_TYPE_DIR }
                 dirs.forEachIndexed { i, (id, name, _) ->
-                    val bytes = pack(id) ?: return@forEachIndexed
-                    val e = importBytes(bytes, "$rootName — $name.cbz").getOrThrow()
+                    val e = pack(id, "$rootName — $name") ?: return@forEachIndexed
                     setMeta(e.id, "$rootName — $name", "", rootName, (ComicArchive.seriesOf(name)?.second ?: (i + 1).toFloat()))
                     added += entry(e.id) ?: e
                 }
@@ -260,9 +314,30 @@ class Library private constructor(private val ctx: Context) {
                 )
             }
         }
-        withContext(Dispatchers.IO) { save() }
-        if (addMillis > 0) { Stats.get(ctx).addReading(addMillis, entry(id)?.author.orEmpty()); Achievements.check(ctx) }
-        ContinueWidget.refresh(ctx)
+        // page turns come often: the file is written once things settle, not on every page
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            kotlinx.coroutines.delay(2_000)
+            mutex.withLock { save() }
+            ContinueWidget.refresh(ctx)
+        }
+        if (addMillis > 0) withContext(Dispatchers.IO) {
+            Stats.get(ctx).addReading(addMillis, entry(id)?.author.orEmpty())
+            // achievements look at the whole library: once a minute is enough
+            val now = System.currentTimeMillis()
+            if (now - lastAchCheck > 60_000L) { lastAchCheck = now; Achievements.check(ctx) }
+        }
+    }
+    @Volatile private var lastAchCheck = 0L
+
+    /** Writes the position now without making the caller wait (leaving the book, the app going to the background). */
+    fun savePositionSoon(id: String, position: Int, offset: Int, charPos: Int) {
+        scope.launch(kotlinx.coroutines.NonCancellable) {
+            updatePosition(id, position, offset, charPos, 0)
+            saveJob?.cancel()
+            mutex.withLock { save() }
+            ContinueWidget.refresh(ctx)
+        }
     }
 
     suspend fun addBookmark(id: String, b: Bookmark) = editBook(id) { it.copy(bookmarks = (it.bookmarks + b).sortedBy { m -> m.block * 1_000_000L + m.charPos }) }
@@ -540,11 +615,21 @@ class Library private constructor(private val ctx: Context) {
         })
         val tmp = File(indexFile.path + ".tmp")
         tmp.writeText(arr.toString())
-        tmp.renameTo(indexFile)
+        // the previous good copy is kept: if the file is ever damaged, the library comes back from it
+        if (indexFile.exists()) indexFile.copyTo(File(indexFile.path + ".bak"), overwrite = true)
+        if (!tmp.renameTo(indexFile)) { indexFile.delete(); tmp.renameTo(indexFile) }
     }
 
-    private fun load(): List<BookEntry> = runCatching {
-        val arr = JSONArray(indexFile.readText())
+    /** The library index; a damaged file is never silently replaced by an empty library. */
+    private fun load(): List<BookEntry> {
+        if (!indexFile.exists()) return emptyList()
+        parse(indexFile)?.let { return it }
+        runCatching { indexFile.copyTo(File(ctx.filesDir, "library.broken-${System.currentTimeMillis()}.json"), overwrite = true) }
+        return parse(File(indexFile.path + ".bak")) ?: emptyList()
+    }
+
+    private fun parse(file: File): List<BookEntry>? = if (!file.exists()) null else runCatching {
+        val arr = JSONArray(file.readText())
         (0 until arr.length()).mapNotNull { i ->
             runCatching {
                 val o = arr.getJSONObject(i)
@@ -576,7 +661,7 @@ class Library private constructor(private val ctx: Context) {
                 )
             }.getOrNull()
         }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
     companion object {
         private const val MAX_SIZE = 300L * 1024 * 1024

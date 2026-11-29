@@ -97,7 +97,6 @@ class ComicArchive private constructor(
             return bos.toByteArray()
         }
 
-        /** "Berserk Vol. 3", "Наруто — том 12", "One Piece ch 105" → series and number. */
         /** ComicInfo.xml of a CBZ: Series, Number, Title, Writer, Manga («YesAndRightToLeft» = read right to left). */
         fun comicInfo(file: File, format: BookFormat): Map<String, String> {
             if (format != BookFormat.CBZ) return emptyMap()
@@ -112,6 +111,7 @@ class ComicArchive private constructor(
             }.getOrDefault(emptyMap())
         }
 
+        /** "Berserk Vol. 3", "Наруто — том 12", "One Piece ch 105" → series and number. */
         fun seriesOf(title: String): Pair<String, Float>? {
             val m = Regex("^(.*?)[\\s._\\-—,]*(?:vol(?:ume)?|том|t|v|ch(?:apter)?|глава|гл|часть|#)?\\.?\\s*(\\d{1,4}(?:[.,]\\d)?)\\s*(?:\\(.*\\)|\\[.*])?\\s*$", RegexOption.IGNORE_CASE).find(title.trim()) ?: return null
             val name = m.groupValues[1].trim().trimEnd('-', '—', ',', '.', '_').trim()

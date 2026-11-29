@@ -143,6 +143,6 @@ object Fb2Parser {
         val head = String(bytes, 0, minOf(200, bytes.size), Charsets.ISO_8859_1)
         val enc = Regex("encoding=[\"']([^\"']+)[\"']").find(head)?.groupValues?.get(1)
         val cs = runCatching { charset(enc ?: "UTF-8") }.getOrDefault(Charsets.UTF_8)
-        return String(bytes, cs).removePrefix("﻿")
+        return String(bytes, cs).removePrefix("\uFEFF")
     }
 }

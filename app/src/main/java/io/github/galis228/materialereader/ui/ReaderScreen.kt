@@ -136,7 +136,6 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -323,13 +322,13 @@ private fun BookReader(
         }
     }
     DisposableEffect(Unit) {
-        onDispose { runBlocking { library.updatePosition(id, ctl.block, scrollOffset, ctl.char, 0) } }
+        onDispose { library.savePositionSoon(id, ctl.block, scrollOffset, ctl.char) }
     }
     // Save right away when the app goes to the background: the system may kill it before the debounce fires
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) runBlocking { library.updatePosition(id, ctl.block, scrollOffset, ctl.char, 0) }
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) library.savePositionSoon(id, ctl.block, scrollOffset, ctl.char)
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
@@ -777,12 +776,16 @@ private fun SliceText(block: Block, index: Int, spec: BlockSpec, first: Boolean)
             val w = constraints.maxWidth
             val px = BookImages.size(book, block.src) ?: return@BoxWithConstraints
             val box = imageBox(px, w, (w * 1.6f).toInt())
-            val bmp = remember(block.src, box.width) { BookImages.bitmap(book, block.src, box.width) } ?: return@BoxWithConstraints
+            // decoded off the main thread; the place is kept meanwhile so the page doesn't jump
+            val bmp by produceState(BookImages.peek(book, block.src, box.width), block.src, box.width) {
+                if (value == null) value = withContext(Dispatchers.IO) { BookImages.bitmap(book, block.src, box.width) }
+            }
             with(d) {
-                androidx.compose.foundation.Image(bmp, block.text, Modifier.align(Alignment.Center)
+                val m = Modifier.align(Alignment.Center)
                     .padding(top = spec.topOnPage(first).toDp(), bottom = spec.bottom.toDp())
                     .size(box.width.toDp(), box.height.toDp())
-                    .then(if (hits != null) Modifier.onGloballyPositioned { hits.put(token, index, it.boundsInRoot(), null, 0) } else Modifier))
+                    .then(if (hits != null) Modifier.onGloballyPositioned { hits.put(token, index, it.boundsInRoot(), null, 0) } else Modifier)
+                bmp?.let { androidx.compose.foundation.Image(it, block.text, m) } ?: Box(m)
             }
         }
         return
@@ -807,6 +810,9 @@ private fun SliceText(block: Block, index: Int, spec: BlockSpec, first: Boolean)
 private data class PageKey(val w: Int, val h: Int, val size: Float, val line: Float, val font: Any, val justify: Boolean, val hyph: Boolean, val bionic: Boolean, val cap: Boolean)
 
 /** Last pagination, so reopening the same book with the same layout is instant. */
+/** Low memory: forget the laid-out pages of the last book (they are rebuilt on open). */
+fun clearPageCache() { PageCache.key = null; PageCache.pages = emptyList() }
+
 private object PageCache {
     var key: Pair<ParsedBook, PageKey>? = null
     var pages: List<Page> = emptyList()
@@ -1193,7 +1199,7 @@ private fun TranslationLine(text: String, spec: BlockSpec, c: PageColors) {
         value = runCatching {
             val src = io.github.galis228.materialereader.data.Translate.detect(text)
             io.github.galis228.materialereader.data.Translate.translate(ctx, text, src).text
-        }.getOrNull()?.takeIf { it.isNotBlank() && it.trim() != text.trim() }?.also { translationCache[text] = it }
+        }.getOrNull()?.takeIf { it.isNotBlank() && it.trim() != text.trim() }?.also { if (translationCache.size > 3000) translationCache.clear(); translationCache[text] = it }
     }
     val t = tr ?: return
     with(d) {

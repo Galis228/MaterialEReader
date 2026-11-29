@@ -38,13 +38,28 @@ private val coverPalette = listOf(
     Color(0xFF2A9D8F) to Color(0xFF0E2724), Color(0xFFB5651D) to Color(0xFFFFF4E6),
 )
 
+/** Decoded covers shared by every list and grid: no re-decoding while scrolling; about 450 px wide is plenty on screen. */
+object LocalCovers {
+    private val cache = object : android.util.LruCache<String, ImageBitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+    fun get(key: String): ImageBitmap? = cache.get(key)
+    fun load(key: String, file: java.io.File): ImageBitmap? = cache.get(key) ?: runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, o)
+        var sample = 1
+        while (o.outWidth / (sample * 2) >= 450) sample *= 2
+        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+    }.getOrNull()?.also { cache.put(key, it) }
+    fun clear() = cache.evictAll()
+}
+
 @Composable
 fun BookCover(book: BookEntry, modifier: Modifier = Modifier, corner: Dp = 12.dp, titleSize: Int = 13) {
     val ctx = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, book.id, book.hasCover, book.coverRev) {
-        if (book.hasCover) value = withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(Library.get(ctx).coverFile(book.id).path)?.asImageBitmap() }.getOrNull()
-        }
+    val key = "${book.id}@${book.coverRev}"
+    val bitmap by produceState(if (book.hasCover) LocalCovers.get(key) else null, key, book.hasCover) {
+        if (book.hasCover && value == null) value = withContext(Dispatchers.IO) { LocalCovers.load(key, Library.get(ctx).coverFile(book.id)) }
     }
     val shape = RoundedCornerShape(corner)
     val bmp = bitmap

@@ -235,7 +235,7 @@ fun QuotesTab(book: ParsedBook, highlights: List<Highlight>, onPick: (Highlight)
             }
         }
         LazyColumn {
-            items(highlights.sortedWith(compareBy({ it.block }, { it.start })), key = { it.createdAt }) { h ->
+            items(highlights.sortedWith(compareBy({ it.block }, { it.start })), key = { "${it.createdAt}:${it.block}:${it.start}" }) { h ->
                 Row(Modifier.fillMaxWidth().clickable { onPick(h) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
                     Box(Modifier.padding(top = 4.dp).size(10.dp).clip(CircleShape).background(HighlightColors.getOrElse(h.color) { HighlightColors[0] }))
                     Spacer(Modifier.width(12.dp))

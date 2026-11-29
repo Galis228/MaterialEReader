@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -179,7 +180,7 @@ class IntelRepo private constructor(private val ctx: Context) {
     private val fileLock = Mutex()
     private val lock = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val jobs = HashMap<String, Job>()
+    private val jobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private val _progress = MutableStateFlow<Map<String, IntelProgress>>(emptyMap())
     val progress: StateFlow<Map<String, IntelProgress>> = _progress.asStateFlow()
     /** Bumped whenever some book's intel changes, so screens can reload. */
@@ -235,7 +236,7 @@ class IntelRepo private constructor(private val ctx: Context) {
     fun forget(id: String) {
         jobs.remove(id)?.cancel(); cache[id] = Intel(id) // an empty one, so a stopping job cannot write the old data back
         dir.listFiles()?.filter { it.name.startsWith("$id.") }?.forEach { it.delete() }
-        _progress.value = _progress.value - id
+        _progress.update { it - id }
         _version.value++
     }
 
@@ -306,7 +307,7 @@ class IntelRepo private constructor(private val ctx: Context) {
         fun isHead(b: Int) = isHead(book, b)
         fun nameAt(b: Int) = nameAt(book, b)
         return out.flatMap { u ->
-            val len = (u.start until u.end).sumOf { book.blocks[it].text.length }
+            val len = (u.start until minOf(u.end, book.blocks.size)).sumOf { book.blocks[it].text.length }
             if (len <= target * 2) listOf(u) else {
                 val heads = (u.start + 1 until u.end).filter { isHead(it) }
                 val bounds = (listOf(u.start) + heads + u.end).distinct().sorted()
@@ -381,7 +382,7 @@ class IntelRepo private constructor(private val ctx: Context) {
         jobs[id] = scope.launch {
             val ai = Ai.get(ctx)
             try {
-                _progress.value = _progress.value + (id to IntelProgress(true, 0, 0))
+                _progress.update { it + (id to IntelProgress(true, 0, 0)) }
                 // a foreground service keeps reading when the app is minimized or the screen is off
                 IntelService.start(ctx)
                 val book = Library.get(ctx).open(id)
@@ -392,11 +393,11 @@ class IntelRepo private constructor(private val ctx: Context) {
                 val override = bookModel(id)?.let { ai.resolve(it) }
                 val todo = intel.units.filter { it.start < upTo && it.doneTo < minOf(it.end, upTo) }
                 var done = 0
-                _progress.value = _progress.value + (id to IntelProgress(true, 0, todo.size))
+                _progress.update { it + (id to IntelProgress(true, 0, todo.size)) }
                 for (u in todo) {
                     if (!isActive) break
                     val to = minOf(u.end, upTo)
-                    val text = (u.start until to).joinToString("\n") { book.blocks[it].text }.take(30_000)
+                    val text = (u.start until minOf(to, book.blocks.size)).joinToString("\n") { book.blocks[it].text }.take(30_000)
                     // one request per model in use: tasks sharing a model are asked together
                     val byModel = if (override != null) mapOf(override to parts.toList()) else parts.groupBy { ai.effectiveModel(it.task) }
                     for ((m, group) in byModel) {
@@ -416,14 +417,14 @@ class IntelRepo private constructor(private val ctx: Context) {
                         runCatching { cleanup(id, intel, override, bookTitle, author) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                         runCatching { quality(intel, book, override, bookTitle, author) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     }
-                    _progress.value = _progress.value + (id to IntelProgress(true, done, todo.size))
+                    _progress.update { it + (id to IntelProgress(true, done, todo.size)) }
                 }
-                _progress.value = _progress.value + (id to IntelProgress(false, done, todo.size))
+                _progress.update { it + (id to IntelProgress(false, done, todo.size)) }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                _progress.value = _progress.value - id
+                _progress.update { it - id }
                 throw e
             } catch (e: Throwable) {
-                _progress.value = _progress.value + (id to IntelProgress(false, 0, 0, e.message ?: "Ошибка ИИ"))
+                _progress.update { it + (id to IntelProgress(false, 0, 0, e.message ?: "Ошибка ИИ")) }
             }
         }
     }
@@ -436,7 +437,6 @@ class IntelRepo private constructor(private val ctx: Context) {
         return inChars / 3.2 / 1e6 * i + outChars / 3.2 / 1e6 * o
     }
 
-    /** The AI's own tidy-up: a short request with just the names, no book text. */
     /**
      * Checks what was found against the text itself and fills the gaps in one small request:
      * frequent names with no card, main people with no ties though they're often together, empty descriptions,
@@ -447,29 +447,30 @@ class IntelRepo private constructor(private val ctx: Context) {
         val paras = (0 until upTo).map { book.blocks[it].text }
         val text = paras.joinToString("\n")
         val idx = TextFacts.Index(text)
+        // the text work is slow on a long book, so it runs outside the lock (screens and the reader wait on it)
+        val nameSets = lock.withLock {
+            intel.people.values.associate { p -> p.name to (listOf(p.name) + p.aliases.filter { a -> a.firstOrNull()?.isUpperCase() == true && !IntelRules.looksNameless(a) }).distinct() }
+        }
         // honest counts: whole words, every case form, a mention of the full name counted once
+        val counts = nameSets.mapValues { (_, names) -> names.flatMap { TextFacts.positions(idx, it) }.toSet().size }
+        val cands = TextFacts.candidates(idx, 4)
         lock.withLock {
-            intel.people.values.forEach { p ->
-                val names = (listOf(p.name) + p.aliases.filter { a -> a.firstOrNull()?.isUpperCase() == true && !IntelRules.looksNameless(a) }).distinct()
-                val n = names.flatMap { TextFacts.positions(idx, it) }.toSet().size
-                if (n > 0) p.mentions = n
-            }
+            counts.forEach { (n, c) -> if (c > 0) intel.people[n]?.mentions = c }
             val top = intel.people.values.maxOfOrNull { it.mentions } ?: 0
             intel.people.values.forEach { p -> if (!TextFacts.minorByCounts(p.mentions, p.units.size, top)) p.minor = false }
         }
+        val stemOf = lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(14).associate { it.name to (TextFacts.nameStems(it.name).lastOrNull() ?: "") } }
+        val pairs = TextFacts.together(paras, stemOf.values.filter { it.isNotBlank() })
         class Gap(val missing: List<TextFacts.Candidate>, val lonely: List<Pair<String, String>>, val weak: List<String>, val groups: Boolean)
         val gap = lock.withLock {
             val known = intel.people.values.flatMap { p -> (listOf(p.name) + p.aliases).flatMap { TextFacts.nameStems(it) } }.toSet()
-            val cands = TextFacts.candidates(idx, 4)
             val topC = cands.firstOrNull()?.count ?: 0
             val missing = cands.filter { c ->
                 c.count >= maxOf(6, topC / 15) && c.stem !in known && c.form !in intel.checked &&
                     intel.notPeople.none { TextFacts.stem(it) == c.stem } && intel.places.keys.none { TextFacts.nameStems(it).contains(c.stem) }
             }.take(8)
-            val main = intel.people.values.sortedByDescending { it.mentions }.take(14)
+            val main = stemOf.keys.mapNotNull { intel.people[it] }
             val tied = intel.rels.flatMap { listOf(it.a, it.b) }.toSet()
-            val stemOf = main.associate { it.name to (TextFacts.nameStems(it.name).lastOrNull() ?: "") }
-            val pairs = TextFacts.together(paras, stemOf.values.filter { it.isNotBlank() })
             val lonely = main.filter { it.name !in tied }.mapNotNull { p ->
                 val s = stemOf[p.name]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val best = pairs.entries.filter { (k, v) -> v >= 3 && (k.first == s || k.second == s) }.maxByOrNull { it.value } ?: return@mapNotNull null
@@ -568,7 +569,7 @@ class IntelRepo private constructor(private val ctx: Context) {
             o.optJSONArray("same").pairsOf().forEach { (x, y) ->
                 val a = intel.person(x)?.name ?: return@forEach; val b = intel.person(y)?.name ?: return@forEach
                 if (a == b) return@forEach
-                val pa = intel.people[a]!!; val pb = intel.people[b]!!
+                val pa = intel.people[a] ?: return@forEach; val pb = intel.people[b] ?: return@forEach
                 val keepB = IntelRules.looksNameless(a) && !IntelRules.looksNameless(b) || (IntelRules.looksNameless(a) == IntelRules.looksNameless(b) && pb.mentions >= pa.mentions)
                 if (keepB) IntelTidy.mergePeople(intel, a, b) else IntelTidy.mergePeople(intel, b, a)
             }
@@ -647,9 +648,9 @@ class IntelRepo private constructor(private val ctx: Context) {
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Throwable) {
                 if (!withContext(Dispatchers.Main) { foreground() }) {
-                    _progress.value = _progress.value + (id to IntelProgress(true, done, total, paused = "Пауза: модель работает, только когда приложение открыто. Продолжу, когда вернёшься."))
+                    _progress.update { it + (id to IntelProgress(true, done, total, paused = "Пауза: модель работает, только когда приложение открыто. Продолжу, когда вернёшься.")) }
                     while (!withContext(Dispatchers.Main) { foreground() }) kotlinx.coroutines.delay(1500)
-                    _progress.value = _progress.value + (id to IntelProgress(true, done, total))
+                    _progress.update { it + (id to IntelProgress(true, done, total)) }
                     continue
                 }
                 if (++tries >= 3) throw e

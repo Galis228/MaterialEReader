@@ -305,10 +305,11 @@ private fun NextChapterCard(next: BookEntry, onOpen: () -> Unit) {
     }
 }
 
-private fun contrastFilter(on: Boolean): ColorFilter? = if (!on) null else {
+private val CONTRAST: ColorFilter = run {
     val c = 1.3f; val t = (1 - c) * 128f
     ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, t, 0f, c, 0f, 0f, t, 0f, 0f, c, 0f, t, 0f, 0f, 0f, 1f, 0f)))
 }
+private fun contrastFilter(on: Boolean): ColorFilter? = if (on) CONTRAST else null
 
 /** Decodes a page at a size fit for [w]×[h] (with room to zoom); trims margins if asked. Returns the bitmap and its layout. */
 private suspend fun loadPage(comic: ComicArchive, index: Int, w: Int, h: Int, crop: Boolean, layout: Boolean, rtl: Boolean): Pair<android.graphics.Bitmap, ComicImage.Layout?>? =
@@ -319,6 +320,8 @@ private suspend fun loadPage(comic: ComicArchive, index: Int, w: Int, h: Int, cr
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
             var sample = 1
             while (o.outWidth / (sample * 2) >= w * 1.5 && o.outHeight / (sample * 2) >= h * 1.5) sample *= 2
+            // a long webtoon strip can be tens of megapixels: too big to hold or draw, so it is sampled down
+            while (o.outWidth.toLong() * o.outHeight / (sample.toLong() * sample) > 12_000_000L) sample *= 2
             var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
             val lay = if (crop || layout) ComicImage.analyze(bmp, rtl) else null
             if (crop && lay != null) {
@@ -331,6 +334,7 @@ private suspend fun loadPage(comic: ComicArchive, index: Int, w: Int, h: Int, cr
                     val fx = { x: Float -> ((x * bmp.width - l) / (r - l)).coerceIn(0f, 1f) }
                     val fy = { y: Float -> ((y * bmp.height - t) / (b - t)).coerceIn(0f, 1f) }
                     val panels = lay.panels.map { android.graphics.RectF(fx(it.left), fy(it.top), fx(it.right), fy(it.bottom)) }
+                    if (cropped !== bmp) bmp.recycle()
                     bmp = cropped
                     return@runCatching bmp to ComicImage.Layout(android.graphics.RectF(0f, 0f, 1f, 1f), panels)
                 }

@@ -77,9 +77,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Catalog covers by memory size, not count: a few big covers must not eat hundreds of megabytes. */
 private object CoverCache {
-    val map = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 120
+    val map = object : android.util.LruCache<String, ImageBitmap>(20 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 }
 
@@ -278,14 +279,18 @@ private fun EntryRow(e: OpdsEntry, busy: Boolean, onNavigate: () -> Unit, onDown
 
 @Composable
 private fun RemoteCover(url: String?, modifier: Modifier) {
-    val img by produceState(url?.let { CoverCache.map[it] }, url) {
+    val img by produceState(url?.let { CoverCache.map.get(it) }, url) {
         if (url == null || value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val bytes = Opds.get(url, maxBytes = 3L * 1024 * 1024)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                var sample = 1
+                while (o.outWidth / (sample * 2) >= 300) sample *= 2
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
             }.getOrNull()
-        }?.also { CoverCache.map[url] = it }
+        }?.also { CoverCache.map.put(url, it) }
     }
     Box(modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         img?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }

@@ -109,14 +109,23 @@ class Stats private constructor(ctx: Context) {
         }
     }
 
+    private val writer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "stats").apply { isDaemon = true } }
+    @Volatile private var pending: java.util.concurrent.ScheduledFuture<*>? = null
+
+    /** Counts change on every page: the file is written in the background a few seconds later, once. */
     private fun save() {
+        _rev.value++
+        if (pending?.isDone == false) return
+        pending = writer.schedule({ synchronized(this) { write() } }, 3, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun write() {
         runCatching {
             val o = JSONObject()
             o.put("days", JSONObject().apply { days.forEach { (k, v) -> put(k, org.json.JSONArray().put(v[0]).put(v[1])) } })
             o.put("authors", JSONObject().apply { authors.forEach { (k, v) -> put(k, v) } })
             val tmp = File(file.path + ".tmp"); tmp.writeText(o.toString()); tmp.renameTo(file)
         }
-        _rev.value++
     }
 
     /** After restoring a backup. */

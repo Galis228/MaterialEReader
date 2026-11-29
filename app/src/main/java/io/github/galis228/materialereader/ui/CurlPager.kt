@@ -208,6 +208,7 @@ private fun flipEdge(px: Float, w: Float) = ((px + w) / 2f).coerceIn(0f, w)
  * Cylinder page curl. For every screen pixel it finds which point of the sheet lands there: the flat
  * part, the lower (front) half of the cylinder, or the upper half that shows the back of the sheet.
  */
+@androidx.annotation.RequiresApi(33)
 private class CurlEffect private constructor(private val shader: android.graphics.RuntimeShader) {
     fun effect(size: Size, axis: Offset, dir: Offset, radius: Float, roll: Boolean, paper: Color, dark: Boolean): RenderEffect {
         shader.setFloatUniform("size", size.width, size.height)

@@ -287,7 +287,7 @@ fun TocSheet(
             )
         } else {
             LazyColumn(modifier = Modifier.navigationBarsPadding()) {
-                itemsIndexed(bookmarks, key = { _, m -> m.createdAt }) { _, m ->
+                itemsIndexed(bookmarks, key = { i, m -> "${m.createdAt}:$i" }) { _, m ->
                     Row(
                         Modifier.fillMaxWidth().clickable { onPickBookmark(m) }.padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,

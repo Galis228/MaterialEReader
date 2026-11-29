@@ -1,5 +1,8 @@
 package io.github.galis228.materialereader.ui
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -50,32 +53,43 @@ object BookImages {
     private val bitmaps = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
-    private fun key(book: ParsedBook, src: String) = "${System.identityHashCode(book.images)}|$src"
+    /** The book whose pictures are cached; another book clears the caches (keys are just the image paths). */
+    private var owner = java.lang.ref.WeakReference<Any>(null)
 
-    @Synchronized fun size(book: ParsedBook, src: String): IntSize? = sizes.getOrPut(key(book, src)) {
+    @Synchronized private fun own(book: ParsedBook) {
+        if (owner.get() !== book.images) { sizes.clear(); bitmaps.evictAll(); owner = java.lang.ref.WeakReference(book.images) }
+    }
+
+    /** Frees the decoded pictures (on low memory or when the reader closes). */
+    @Synchronized fun clear() { bitmaps.evictAll() }
+
+    @Synchronized fun size(book: ParsedBook, src: String): IntSize? { own(book); return sizes.getOrPut(src) {
         val data = book.images[src] ?: return@getOrPut null
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, o)
         if (o.outWidth > 0 && o.outHeight > 0) IntSize(o.outWidth, o.outHeight) else null
-    }
+    } }
 
-    /** A bitmap at least [targetW] px wide (or the original if smaller), sampled down to save memory. */
+    /** Already decoded, or null; never decodes (safe on the main thread). */
+    @Synchronized fun peek(book: ParsedBook, src: String, targetW: Int): ImageBitmap? { own(book); return bitmaps.get("$src@$targetW") }
+
+    /** A bitmap at least [targetW] px wide (or the original if smaller), sampled down to save memory; at most ~8 Mpx. */
     fun bitmap(book: ParsedBook, src: String, targetW: Int): ImageBitmap? {
-        val k = key(book, src) + "@" + targetW
-        bitmaps.get(k)?.let { return it }
+        peek(book, src, targetW)?.let { return it }
         val data = book.images[src] ?: return null
         val full = size(book, src) ?: return null
         var sample = 1
         while (full.width / (sample * 2) >= targetW) sample *= 2
+        while (full.width.toLong() * full.height / (sample.toLong() * sample) > 8_000_000L) sample *= 2
         val bmp = runCatching { BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull() ?: return null
-        return bmp.asImageBitmap().also { bitmaps.put(k, it) }
+        return bmp.asImageBitmap().also { synchronized(this) { bitmaps.put("$src@$targetW", it) } }
     }
 }
 
 /** Full-screen picture with pinch zoom and pan; tap closes. */
 @Composable
 fun ImageViewer(book: ParsedBook, src: String, caption: String, onDismiss: () -> Unit) {
-    val bmp = remember(src) { BookImages.bitmap(book, src, 2000) }
+    val bmp by produceState(BookImages.peek(book, src, 2000), src) { value = withContext(Dispatchers.IO) { BookImages.bitmap(book, src, 2000) } }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -85,8 +99,8 @@ fun ImageViewer(book: ParsedBook, src: String, caption: String, onDismiss: () ->
                 .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero }) { onDismiss() } },
             contentAlignment = Alignment.Center,
         ) {
-            if (bmp != null) Image(bmp, caption, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
-                contentScale = ContentScale.Fit)
+            bmp?.let { Image(it, caption, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
+                contentScale = ContentScale.Fit) }
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
                 Icon(Icons.Rounded.Close, "Закрыть", tint = Color.White)
             }

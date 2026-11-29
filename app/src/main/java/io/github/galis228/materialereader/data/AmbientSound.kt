@@ -16,6 +16,8 @@ object AmbientSound {
     @Volatile private var kind: Ambient = Ambient.NONE
     @Volatile private var volume = 0.5f
     private var thread: Thread? = null
+    /** Each start gets a new number; an older thread sees it changed and stops (no two sounds at once). */
+    @Volatile private var gen = 0
 
     fun play(a: Ambient, vol: Float) {
         volume = vol.coerceIn(0f, 1f)
@@ -23,17 +25,18 @@ object AmbientSound {
         stop()
         if (a == Ambient.NONE) return
         kind = a
-        thread = Thread({ run(a) }, "ambient").apply { isDaemon = true; start() }
+        val g = ++gen
+        thread = Thread({ run(a, g) }, "ambient").apply { isDaemon = true; start() }
     }
 
     fun setVolume(vol: Float) { volume = vol.coerceIn(0f, 1f) }
 
     fun stop() {
-        kind = Ambient.NONE
+        kind = Ambient.NONE; gen++
         thread?.interrupt(); thread = null
     }
 
-    private fun run(a: Ambient) {
+    private fun run(a: Ambient, g: Int) {
         val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -49,7 +52,7 @@ object AmbientSound {
         var fade = 0.0 // fades in so the sound never starts with a click
         try {
             track.play()
-            while (!Thread.currentThread().isInterrupted && kind == a) {
+            while (!Thread.currentThread().isInterrupted && kind == a && gen == g) {
                 for (i in buf.indices) {
                     val white = rnd.nextDouble() * 2 - 1
                     // pink noise (Paul Kellet's economy filter)
