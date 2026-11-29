@@ -167,6 +167,11 @@ class Library private constructor(private val ctx: Context) {
                     return entry(b.id) ?: b
                 }
             }
+            // a comic already in the library (same title and page count) isn't added twice
+            ComicArchive.open(file, format).use { c -> c.pages.size }.let { pages ->
+                val t = ComicArchive.comicInfo(file, format)["Title"]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').replace('_', ' ')
+                _books.value.firstOrNull { it.isComic && it.totalBlocks == pages && normTitle(it.title) == normTitle(t) }?.let { file.delete(); return it }
+            }
             val entry = ComicArchive.open(file, format).use { comic ->
                 val info = ComicArchive.comicInfo(file, format)
                 val title = info["Title"]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').replace('_', ' ')
@@ -194,7 +199,8 @@ class Library private constructor(private val ctx: Context) {
             } else {
                 val book = BookParser.parse(bytes, name, format)
                 if (book.blocks.isEmpty()) error("В книге не найден текст")
-                _books.value.firstOrNull { it.title == book.title && it.author == book.author && it.totalBlocks == book.blocks.size }
+                // the same book again (another edition or format, a second copy): the one in the library is kept
+                _books.value.firstOrNull { !it.isComic && sameBook(it.title, it.author, book.title, book.author) }
                     ?.let { existing -> return@runCatching existing }
                 file.writeBytes(bytes)
                 val hasCover = book.cover?.let { saveCover(id, it) } ?: false
@@ -498,6 +504,41 @@ class Library private constructor(private val ctx: Context) {
         withContext(Dispatchers.IO) { save() }
     }
 
+    /** Copies of the same book: groups of two or more, the one to keep first. */
+    fun duplicates(): List<List<BookEntry>> {
+        val ai = io.github.galis228.materialereader.ai.IntelRepo.get(ctx).knownBooks()
+        val groups = ArrayList<MutableList<BookEntry>>()
+        for (b in _books.value) {
+            val g = groups.firstOrNull { g -> g[0].isComic == b.isComic && sameBook(g[0].title, g[0].author, b.title, b.author) && (!b.isComic || g[0].totalBlocks == b.totalBlocks) }
+            if (g != null) g += b else groups += mutableListOf(b)
+        }
+        // keep the copy with the most of the reader in it: AI reading, quotes, bookmarks, how far
+        return groups.filter { it.size > 1 }.map { g -> g.sortedByDescending { b ->
+            (if (b.id in ai) 1_000_000L else 0L) + (b.highlights.size + b.bookmarks.size) * 1_000L + (b.progress * 999).toLong() + if (b.lastOpenedAt > 0) 1 else 0
+        } }
+    }
+
+    /** Folds each group of copies into one book: quotes, bookmarks, shelves and the furthest place are kept; the other copies go. */
+    suspend fun removeDuplicates(): Int {
+        var removed = 0
+        for (g in duplicates()) {
+            val keep = g[0]; val rest = g.drop(1)
+            val furthest = (listOf(keep) + rest).maxBy { it.progress }
+            editBook(keep.id) { k ->
+                k.copy(
+                    highlights = (k.highlights + rest.filter { it.totalBlocks == k.totalBlocks }.flatMap { it.highlights }).distinctBy { Triple(it.block, it.start, it.end) },
+                    bookmarks = (k.bookmarks + rest.filter { it.totalBlocks == k.totalBlocks }.flatMap { it.bookmarks }).distinctBy { it.block to it.charPos },
+                    shelves = (k.shelves + rest.flatMap { it.shelves }).distinct(),
+                    readMark = if (k.readMark != 0) k.readMark else rest.firstOrNull { it.readMark != 0 }?.readMark ?: 0,
+                    finishedAt = maxOf(k.finishedAt, rest.maxOf { it.finishedAt }),
+                    lastOpenedAt = maxOf(k.lastOpenedAt, rest.maxOf { it.lastOpenedAt }),
+                ).let { if (furthest !== keep && furthest.totalBlocks == k.totalBlocks) it.copy(position = furthest.position, offset = furthest.offset, charPos = furthest.charPos) else it }
+            }
+            rest.forEach { delete(it.id); removed++ }
+        }
+        return removed
+    }
+
     suspend fun delete(id: String) = mutex.withLock {
         val e = entry(id) ?: return@withLock
         _books.update { list -> list.filterNot { it.id == id } }
@@ -671,4 +712,14 @@ class Library private constructor(private val ctx: Context) {
             instance ?: Library(ctx.applicationContext).also { instance = it }
         }
     }
+}
+
+/** Titles compared without case, «ё», punctuation and edition notes in brackets. */
+fun normTitle(t: String) = t.lowercase().replace('ё', 'е').replace(Regex("\\(.*?\\)|\\[.*?]"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+/** The same book: same title, and the same author by surname (or no author on one side). */
+fun sameBook(t1: String, a1: String, t2: String, a2: String): Boolean {
+    if (normTitle(t1).isEmpty() || normTitle(t1) != normTitle(t2)) return false
+    val s1 = normTitle(a1).split(' ').lastOrNull().orEmpty(); val s2 = normTitle(a2).split(' ').lastOrNull().orEmpty()
+    return s1.isEmpty() || s2.isEmpty() || s1 == s2
 }

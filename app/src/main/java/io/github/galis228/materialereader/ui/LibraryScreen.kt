@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
@@ -145,6 +147,13 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
     val books by library.books.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    var fabExpanded by remember { mutableStateOf(true) }
+    val fabScroll = remember { object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+        override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+            if (available.y < -4f) fabExpanded = false else if (available.y > 4f) fabExpanded = true
+            return androidx.compose.ui.geometry.Offset.Zero
+        }
+    } }
     var importing by remember { mutableStateOf(false) }
     val scanning by library.scanning.collectAsState()
     val prefs = remember { ctx.getSharedPreferences("library_view", 0) }
@@ -172,9 +181,13 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
             importing = true
             var failed = 0
             var last: BookEntry? = null
-            for (u in uris) library.import(u).onSuccess { last = it }.onFailure { failed++ }
+            val t0 = System.currentTimeMillis()
+            val already = ArrayList<String>()
+            for (u in uris) library.import(u).onSuccess { last = it; if (it.addedAt < t0) already += it.title }.onFailure { failed++ }
             importing = false
             when {
+                already.isNotEmpty() && failed == 0 && uris.size > 1 -> snackbar.showSnackbar("Уже были в библиотеке: ${already.size} — их не добавлял второй раз")
+                already.size == 1 && uris.size == 1 -> { snackbar.showSnackbar("«${already[0]}» уже в библиотеке — открываю её"); onOpen(last!!.id) }
                 failed > 0 -> snackbar.showSnackbar(if (uris.size == 1) "Не получилось открыть файл. Поддерживаются EPUB, FB2, MOBI, PDF, TXT и комиксы CBZ/CBR."
                     else "Не удалось добавить книг: $failed")
                 uris.size == 1 && last != null -> onOpen(last!!.id)
@@ -218,7 +231,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         is Pick.F -> when (p.f) {
             Filter.ALL -> visible
             Filter.READING -> visible.filter { it.started && !it.finished }
-            Filter.NEW -> visible.filter { !it.started }
+            Filter.NEW -> visible.filter { !it.started && it.shelves.isEmpty() }
             Filter.DONE -> visible.filter { it.finished }
             Filter.WISH -> emptyList()
         }
@@ -263,7 +276,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         floatingActionButton = {
             if (!selecting) Box {
                 var addMenu by remember { mutableStateOf(false) }
-                ExtendedFloatingActionButton(onClick = { addMenu = true }, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Добавить") })
+                ExtendedFloatingActionButton(onClick = { addMenu = true }, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Добавить") }, expanded = fabExpanded)
                 DropdownMenu(addMenu, { addMenu = false }) {
                     DropdownMenuItem(text = { Text("Файлы книг и комиксов") }, leadingIcon = { Icon(Icons.Rounded.Add, null) }, onClick = { addMenu = false; launchPicker() })
                     DropdownMenuItem(text = { Text("Папка с мангой") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) }, onClick = { addMenu = false; folderPicker.launch(null) })
@@ -272,11 +285,33 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        // scrolling down folds «Добавить» to a round «+», scrolling up brings the label back
+        Column(Modifier.padding(pad).fillMaxSize().nestedScroll(fabScroll)) {
             if (importing || scanning) androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             if (books.isEmpty()) {
                 EmptyLibrary(launchPicker, onCatalog, onSettings)
                 return@Column
+            }
+            // copies of the same book: one tap folds them into one
+            val dupes = remember(books) { library.duplicates() }
+            if (dupes.isNotEmpty() && !simple) {
+                var ask by remember { mutableStateOf(false) }
+                androidx.compose.material3.Surface(onClick = { ask = true }, Modifier.fillMaxWidth().padding(16.dp, 6.dp), shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+                    Row(Modifier.padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Дубли книг: ${dupes.sumOf { it.size - 1 }} — убрать?", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Text("Посмотреть", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text("Убрать дубли?") },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            Text("Останется по одной книге — та, где ты дальше всего и где цитаты. Закладки, цитаты и полки копий перейдут к ней.", style = MaterialTheme.typography.bodySmall)
+                            dupes.forEach { g -> Text("• «${g[0].title}» — ${g.size} шт.", Modifier.padding(top = 6.dp)) }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { ask = false; scope.launch { val n = library.removeDuplicates(); snackbar.showSnackbar("Убрано копий: $n") } }) { Text("Убрать") } },
+                    dismissButton = { TextButton(onClick = { ask = false }) { Text("Отмена") } })
             }
             // ---- Tabs layout: shelves as scrollable tabs ----
             if (layout == io.github.galis228.materialereader.data.LibraryLayout.TABS && !simple) {
@@ -304,7 +339,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
             }
             LazyVerticalGrid(
                 columns = if (view == View.LIST) GridCells.Fixed(1) else GridCells.Adaptive(if (simple || view == View.LARGE) 150.dp else 104.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -440,10 +475,12 @@ private fun RowsHome(
     val rows = buildList<Triple<String, Pick, List<BookEntry>>> {
         if (reading.isNotEmpty()) add(Triple("Читаю сейчас", Pick.F(Filter.READING), reading))
         shelves.forEach { sh -> books.filter { sh in it.shelves }.takeIf { it.isNotEmpty() }?.let { add(Triple(sh, Pick.S(sh), groupSeries(it))) } }
-        books.filter { !it.started }.sortedByDescending { it.addedAt }.takeIf { it.isNotEmpty() }?.let { add(Triple("Новые", Pick.F(Filter.NEW), it)) }
+        // a new book put on one of the reader's shelves already has its place: it leaves «Новые»
+        books.filter { !it.started && it.shelves.isEmpty() }.sortedByDescending { it.addedAt }.takeIf { it.isNotEmpty() }?.let { add(Triple("Новые", Pick.F(Filter.NEW), it)) }
         books.filter { it.finished }.sortedByDescending { it.finishedAt }.takeIf { it.isNotEmpty() }?.let { add(Triple("Прочитанные", Pick.F(Filter.DONE), it)) }
     }
-    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    // room under the last shelf for the «Добавить» button, so it never covers covers or titles
+    LazyColumn(contentPadding = PaddingValues(bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         current?.let { c -> item { Box(Modifier.padding(horizontal = 16.dp)) { ContinueCard(c) { onOpenBook(c) } } } }
         items(rows, key = { it.first }) { (title, p, list) ->
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
