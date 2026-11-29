@@ -1,6 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -346,9 +348,32 @@ fun AppSettingsScreen(onBack: () -> Unit) {
             item {
                 ListItem(
                     headlineContent = { Text("Сохранить копию") },
-                    supportingContent = { Text("Книги, позиции, закладки, цитаты, слова и статистика одним файлом. Можно сохранить на Google Диск — так библиотека переезжает на новый телефон") },
+                    supportingContent = { Text("Книги, позиции, закладки, цитаты, слова, статистика и разборы ИИ одним файлом. Можно сохранить на Google Диск — так библиотека переезжает на новый телефон") },
                     modifier = Modifier.clickable(enabled = !busy) {
                         backupTo.launch("material-ereader-${java.time.LocalDate.now()}.zip")
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("Отправить копию в Google Диск") },
+                    supportingContent = { Text("Одно касание: копия собирается и открывается окно загрузки Диска") },
+                    modifier = Modifier.clickable(enabled = !busy) {
+                        busy = true
+                        scope.launch {
+                            val r = runCatching {
+                                val dir = java.io.File(ctx.cacheDir, "backup").apply { deleteRecursively(); mkdirs() }
+                                val f = java.io.File(dir, "material-ereader-${java.time.LocalDate.now()}.zip")
+                                io.github.galis228.materialereader.data.Backup.export(ctx, android.net.Uri.fromFile(f))
+                                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip").putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                val drive = android.content.Intent(send).setPackage("com.google.android.apps.docs")
+                                ctx.startActivity(if (drive.resolveActivity(ctx.packageManager) != null) drive else android.content.Intent.createChooser(send, "Куда сохранить копию"))
+                            }
+                            busy = false
+                            r.onFailure { android.widget.Toast.makeText(ctx, "Не получилось: ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+                        }
                     },
                 )
             }
@@ -358,7 +383,7 @@ fun AppSettingsScreen(onBack: () -> Unit) {
                     modifier = Modifier.clickable(enabled = !busy) { restoreFrom.launch(arrayOf("application/zip", "application/octet-stream")) },
                 )
             }
-            if (busy) item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
+            if (busy) item { androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
             }
             SettingsPage.ABOUT -> {
                 item {
@@ -616,7 +641,7 @@ private fun ModelPicker(ai: Ai, provider: ApiProvider, url: String, key: String,
             },
             modifier = Modifier.fillMaxWidth().menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryEditable),
         )
-        ExposedDropdownMenu(expanded = expanded && filtered.isNotEmpty(), onDismissRequest = { expanded = false }) {
+        androidx.compose.material3.DropdownMenu(expanded = expanded && filtered.isNotEmpty(), onDismissRequest = { expanded = false }, properties = androidx.compose.ui.window.PopupProperties(focusable = false), modifier = Modifier.heightIn(max = 320.dp)) {
             filtered.take(200).forEach { m ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text(m, maxLines = 1) },

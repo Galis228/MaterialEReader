@@ -4,6 +4,10 @@ import io.github.galis228.materialereader.data.ComicView
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.ColorMatrix
@@ -115,7 +119,11 @@ private fun ComicPages(entry: BookEntry, comic: ComicArchive, s: ReaderSettings,
     val scope = rememberCoroutineScope()
     var uiVisible by remember { mutableStateOf(false) }
     var zoomed by remember { mutableStateOf(false) }
-    val rtl = s.mangaRtl
+    // the direction is kept per book (ComicInfo.xml or the reader's choice); otherwise the common setting
+    var rtlChoice by remember(entry.id) { mutableIntStateOf(entry.rtl) }
+    val rtl = when (rtlChoice) { 1 -> false; 2 -> true; else -> s.mangaRtl }
+    val sx = s.copy(mangaRtl = rtl)
+    val setRtl: (Boolean) -> Unit = { r -> rtlChoice = if (r) 2 else 1; scope.launch { library.setRtl(entry.id, rtlChoice) } }
     val next = remember(entry.id) { if (s.comicAutoNext) library.nextInSeries(entry.id) else null }
     var position by remember { mutableIntStateOf(entry.position.coerceIn(0, count - 1)) }
 
@@ -137,7 +145,7 @@ private fun ComicPages(entry: BookEntry, comic: ComicArchive, s: ReaderSettings,
             val list = rememberLazyListState(initialFirstVisibleItemIndex = position)
             LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { position = it.coerceAtMost(count - 1) } }
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { uiVisible = !uiVisible } }) {
-                items(count) { i -> StripPage(comic, i, w, s) }
+                items(count) { i -> StripPage(comic, i, w, sx) }
                 if (next != null) item { NextChapterCard(next) { onOpenBook(next.id) } }
             }
         } else {
@@ -172,7 +180,7 @@ private fun ComicPages(entry: BookEntry, comic: ComicArchive, s: ReaderSettings,
             ) { page ->
                 val g = groups.getOrNull(page)
                 if (g == null) NextChapterCard(next!!) { onOpenBook(next.id) }
-                else ComicPage(comic, g, w, h, s, panel = if (s.comicView == ComicView.PANELS && !spreads && page == pager.currentPage) panel else -1,
+                else ComicPage(comic, g, w, h, sx, panel = if (s.comicView == ComicView.PANELS && !spreads && page == pager.currentPage) panel else -1,
                     onPanels = { n -> panelCounts[page] = n; if (page == pager.currentPage && panel == Int.MAX_VALUE) panel = (n - 1).coerceAtLeast(0) },
                     onZoomChange = { zoomed = it }) { x ->
                     val fx = x / w
@@ -184,18 +192,18 @@ private fun ComicPages(entry: BookEntry, comic: ComicArchive, s: ReaderSettings,
                     }
                 }
             }
-            ComicBars(entry, s, onSettings, onBack, uiVisible, count, position, rtl) { target ->
+            ComicBars(entry, s, onSettings, onBack, uiVisible, count, position, rtl, setRtl) { target ->
                 scope.launch { pager.scrollToPage(groups.indexOfFirst { target in it }.coerceAtLeast(0)) }
             }
             return@BoxWithConstraints
         }
-        ComicBars(entry, s, onSettings, onBack, uiVisible, count, position, rtl) { }
+        ComicBars(entry, s, onSettings, onBack, uiVisible, count, position, rtl, setRtl) { }
     }
 }
 
 @Composable
 private fun ComicBars(entry: BookEntry, s: ReaderSettings, onSettings: (ReaderSettings) -> Unit, onBack: () -> Unit, visible: Boolean,
-                      count: Int, position: Int, rtl: Boolean, onSeek: (Int) -> Unit) {
+                      count: Int, position: Int, rtl: Boolean, setRtl: (Boolean) -> Unit, onSeek: (Int) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var more by remember { mutableStateOf(false) }
@@ -209,7 +217,24 @@ private fun ComicBars(entry: BookEntry, s: ReaderSettings, onSettings: (ReaderSe
                 RoundIcon(onBack, dark, "Назад к библиотеке") { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null) }
                 Text(entry.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-                TextButton(onClick = { onSettings(s.copy(mangaRtl = !rtl)) }) {
+                val lib = Library.get(ctx)
+                val books by lib.books.collectAsState()
+                val marks = books.firstOrNull { it.id == entry.id }?.bookmarks.orEmpty()
+                val marked = marks.any { it.block == position }
+                androidx.compose.material3.IconButton(onClick = {
+                    scope.launch {
+                        marks.firstOrNull { it.block == position }?.let { lib.removeBookmark(entry.id, it.createdAt) }
+                            ?: lib.addBookmark(entry.id, io.github.galis228.materialereader.data.Bookmark(position, 0, "Страница ${position + 1}", "", System.currentTimeMillis()))
+                    }
+                }) { Icon(if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (marked) "Убрать закладку" else "Закладка на этой странице", tint = Color.White) }
+                if (marks.isNotEmpty()) Box {
+                    var list by remember { mutableStateOf(false) }
+                    androidx.compose.material3.IconButton(onClick = { list = true }) { Icon(Icons.Rounded.CollectionsBookmark, "Закладки", tint = Color.White) }
+                    androidx.compose.material3.DropdownMenu(list, { list = false }) {
+                        marks.forEach { m -> androidx.compose.material3.DropdownMenuItem(text = { Text(m.snippet.ifBlank { "Страница ${m.block + 1}" }) }, onClick = { list = false; onSeek(m.block) }) }
+                    }
+                }
+                TextButton(onClick = { setRtl(!rtl) }) {
                     Icon(Icons.Rounded.SwapHoriz, null, tint = Color.White)
                     Spacer(Modifier.padding(2.dp))
                     Text(if (rtl) "Манга ←" else "Комикс →", color = Color.White)

@@ -77,7 +77,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, onDismiss: () -> Unit) {
+fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, perBook: Boolean? = null, onPerBook: (Boolean) -> Unit = {}, onDismiss: () -> Unit) {
     // Transparent scrim and a short sheet: the page stays visible above, so every change is seen right away
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.40f).dp
     XSheet(
@@ -98,6 +98,7 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, onD
         ) {
             when (tab) {
                 0 -> {
+                    if (perBook != null) SwitchRow("Только для этой книги", perBook) { onPerBook(it) }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (t in ReaderTheme.entries) {
                             val pc = pageColors(t, MaterialTheme.colorScheme)
@@ -192,7 +193,13 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, onD
                     ActionRow("Два пальца вниз", s.twoFingerDown) { onChange(s.copy(twoFingerDown = it)) }
                     Text("Щипок двумя пальцами меняет размер шрифта", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SwitchRow("Ночная тема с 21:00 до 7:00", s.autoNight) { onChange(s.copy(autoNight = it)) }
+                    SwitchRow("Ночная тема по расписанию", s.autoNight) { onChange(s.copy(autoNight = it)) }
+                    if (s.autoNight) Column {
+                        Text("С %02d:00 до %02d:00".format(s.nightFrom, s.nightTo), style = MaterialTheme.typography.labelLarge)
+                        androidx.compose.material3.RangeSlider(value = s.nightTo.toFloat()..(s.nightFrom.toFloat()).coerceAtLeast(s.nightTo.toFloat()), onValueChange = { r ->
+                            onChange(s.copy(nightTo = r.start.roundToIntSafe(), nightFrom = r.endInclusive.roundToIntSafe())) }, valueRange = 0f..23f, steps = 22)
+                        Text("Утро — левая точка, вечер — правая", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Text("Фоновый звук", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         io.github.galis228.materialereader.data.Ambient.entries.forEach { a ->
@@ -415,3 +422,5 @@ private fun ActionRow(label: String, value: io.github.galis228.materialereader.d
         }
     }
 }
+
+private fun Float.roundToIntSafe() = kotlin.math.round(this).toInt().coerceIn(0, 23)

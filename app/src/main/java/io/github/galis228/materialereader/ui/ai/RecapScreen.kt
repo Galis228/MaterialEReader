@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import android.content.Intent
@@ -44,7 +45,7 @@ fun RecapScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, onO
     ToolScaffold("Пересказы", bc?.let { "«${it.entry.title}»" } ?: "", "tool-recap", onBack, actions = {
         IconButton(onClick = { bc?.let { shareConspect(ctx, it.entry.title, it.intel) } }) { Icon(Icons.Rounded.IosShare, "Конспект") }
     }) {
-        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@ToolScaffold }
+        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         if (intel.recaps.isEmpty()) { IntelEmpty(bookId, "Пересказы появятся, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         val last = intel.units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)

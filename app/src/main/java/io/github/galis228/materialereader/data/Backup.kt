@@ -10,13 +10,13 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * Full backup to one .zip: books, covers, positions, bookmarks, quotes, word cards and reading stats.
+ * Full backup to one .zip: books, covers, positions, bookmarks, quotes, word cards, reading stats and what the AI learned about each book.
  * The file goes wherever the person picks in the system dialog — Google Drive included, which makes it
  * the way to move the library to a new phone.
  */
 object Backup {
     private val files = listOf("library.json", "words.json", "stats.json", "shelves.json", "ai_history.json", "wishlist.json")
-    private val dirs = listOf("books", "covers")
+    private val dirs = listOf("books", "covers", "intel", "fonts")
 
     suspend fun export(ctx: Context, to: Uri): Int = withContext(Dispatchers.IO) {
         var n = 0

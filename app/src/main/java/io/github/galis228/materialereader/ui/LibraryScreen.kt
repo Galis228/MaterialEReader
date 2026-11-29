@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
 import androidx.compose.material.icons.rounded.Folder
@@ -272,7 +273,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            if (importing || scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (importing || scanning) androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             if (books.isEmpty()) {
                 EmptyLibrary(launchPicker, onCatalog, onSettings)
                 return@Column

@@ -68,6 +68,9 @@ data class ReaderSettings(
     val bionic: Boolean = false,
     /** Switch to the night theme from 21:00 to 7:00. */
     val autoNight: Boolean = false,
+    /** Night theme schedule, hours 0–23: from [nightFrom] to [nightTo]. */
+    val nightFrom: Int = 21,
+    val nightTo: Int = 7,
     /** A tap anywhere but the left edge turns forward; controls sit at the bottom. */
     val oneHand: Boolean = false,
     /** Translation under each paragraph (scroll mode). */
@@ -141,6 +144,8 @@ class SettingsRepo(private val ctx: Context) {
         val hyph = booleanPreferencesKey("hyphenate")
         val bionic = booleanPreferencesKey("bionic")
         val autoNight = booleanPreferencesKey("auto_night")
+        val nightFrom = androidx.datastore.preferences.core.intPreferencesKey("night_from")
+        val nightTo = androidx.datastore.preferences.core.intPreferencesKey("night_to")
         val oneHand = booleanPreferencesKey("one_hand")
         val bilingual = booleanPreferencesKey("bilingual")
         val lpm = floatPreferencesKey("autoscroll_lpm")
@@ -191,6 +196,7 @@ class SettingsRepo(private val ctx: Context) {
             hyphenate = this[K.hyph] ?: d.hyphenate,
             bionic = this[K.bionic] ?: d.bionic,
             autoNight = this[K.autoNight] ?: d.autoNight,
+            nightFrom = this[K.nightFrom] ?: d.nightFrom, nightTo = this[K.nightTo] ?: d.nightTo,
             oneHand = this[K.oneHand] ?: d.oneHand,
             bilingual = this[K.bilingual] ?: d.bilingual,
             autoScrollLpm = this[K.lpm] ?: d.autoScrollLpm,
@@ -240,7 +246,7 @@ class SettingsRepo(private val ctx: Context) {
             it[K.comicView] = s.comicView.name; it[K.comicCrop] = s.comicCrop; it[K.comicContrast] = s.comicContrast; it[K.comicNext] = s.comicAutoNext
             it[K.bright] = s.brightness; it[K.warm] = s.warmth
             it[K.textColor] = s.textColor; it[K.bgColor] = s.bgColor; it[K.simple] = s.simpleMode
-            it[K.hyph] = s.hyphenate; it[K.bionic] = s.bionic; it[K.autoNight] = s.autoNight; it[K.oneHand] = s.oneHand
+            it[K.hyph] = s.hyphenate; it[K.bionic] = s.bionic; it[K.autoNight] = s.autoNight; it[K.nightFrom] = s.nightFrom; it[K.nightTo] = s.nightTo; it[K.oneHand] = s.oneHand
             it[K.bilingual] = s.bilingual; it[K.lpm] = s.autoScrollLpm; it[K.ambient] = s.ambient.name
             it[K.ambientVol] = s.ambientVolume; it[K.bedtime] = s.bedtimeMinutes
             it[K.dropCap] = s.dropCap; it[K.noSpoilers] = s.noSpoilers; it[K.zones] = s.tapZones.joinToString(",") { a -> a.name }
@@ -249,4 +255,31 @@ class SettingsRepo(private val ctx: Context) {
             it[K.appColor] = s.appColor.name; it[K.darkMode] = s.darkMode.name; it[K.amoled] = s.amoled
             it[K.aiLevel] = s.aiLevel; it[K.libLayout] = s.libraryLayout.name
     }
+}
+
+/** Reader settings one book keeps for itself (font, size, spacing, colors, mode); the rest stays common. */
+object BookPrefs {
+    fun of(s: ReaderSettings): String = org.json.JSONObject()
+        .put("size", s.fontSize.toDouble()).put("line", s.lineHeight.toDouble()).put("margin", s.margin.toDouble())
+        .put("font", s.font.name).put("theme", s.theme.name).put("justify", s.justify).put("text", s.textColor).put("bg", s.bgColor)
+        .put("mode", s.mode.name).put("hyph", s.hyphenate).toString()
+
+    fun apply(s: ReaderSettings, json: String): ReaderSettings {
+        if (json.isBlank()) return s
+        val o = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return s
+        return s.copy(
+            fontSize = o.optDouble("size", s.fontSize.toDouble()).toFloat(), lineHeight = o.optDouble("line", s.lineHeight.toDouble()).toFloat(),
+            margin = o.optDouble("margin", s.margin.toDouble()).toFloat(),
+            font = runCatching { ReaderFont.valueOf(o.getString("font")) }.getOrDefault(s.font),
+            theme = runCatching { ReaderTheme.valueOf(o.getString("theme")) }.getOrDefault(s.theme),
+            justify = o.optBoolean("justify", s.justify), textColor = o.optLong("text", s.textColor), bgColor = o.optLong("bg", s.bgColor),
+            mode = runCatching { ReadMode.valueOf(o.getString("mode")) }.getOrDefault(s.mode), hyphenate = o.optBoolean("hyph", s.hyphenate),
+        )
+    }
+
+    /** [new] with the book's own keys put back to the common values: what goes to the common settings. */
+    fun keepCommon(new: ReaderSettings, common: ReaderSettings) = new.copy(
+        fontSize = common.fontSize, lineHeight = common.lineHeight, margin = common.margin, font = common.font, theme = common.theme,
+        justify = common.justify, textColor = common.textColor, bgColor = common.bgColor, mode = common.mode, hyphenate = common.hyphenate,
+    )
 }

@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import android.widget.Toast
@@ -198,7 +199,7 @@ fun PersonFixSheet(bookId: String, intel: Intel, name: String, onDismiss: () -> 
             }
             "family" -> {
                 var t by remember { mutableStateOf(p.group) }
-                OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Семья или сторона") }, placeholder = { Text("пусто — без семьи") })
+                OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (intel.groupsMode) "Группа" else "Семья или сторона") }, placeholder = { Text("пусто — без семьи") })
                 FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     intel.families.forEach { f -> SuggestionChip(onClick = { t = f }, label = { Text(f) }, icon = { Box(Modifier.size(10.dp).clip(CircleShape).background(groupColor(f))) }) }
                 }
@@ -207,7 +208,7 @@ fun PersonFixSheet(bookId: String, intel: Intel, name: String, onDismiss: () -> 
             else -> {
                 ListItem(headlineContent = { Text("Это тот же, что…") }, supportingContent = { Text("Склеить с другим персонажем") }, leadingContent = { Icon(Icons.Rounded.MergeType, null) }, modifier = Modifier.clickable { mode = "same" })
                 ListItem(headlineContent = { Text("Переименовать") }, leadingContent = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.clickable { mode = "rename" })
-                ListItem(headlineContent = { Text("Семья или сторона") }, supportingContent = { Text(p.group.ifBlank { "не указана" }) }, leadingContent = { Icon(Icons.Rounded.Groups, null) }, modifier = Modifier.clickable { mode = "family" })
+                ListItem(headlineContent = { Text(if (intel.groupsMode) "Группа" else "Семья или сторона") }, supportingContent = { Text(p.group.ifBlank { "не указана" }) }, leadingContent = { Icon(Icons.Rounded.Groups, null) }, modifier = Modifier.clickable { mode = "family" })
                 ListItem(headlineContent = { Text(if (p.minor) "Не эпизодический" else "Эпизодический") }, supportingContent = { Text(if (p.minor) "Показывать среди всех" else "Свернуть в «Эпизодические»") },
                     leadingContent = { Icon(Icons.Rounded.VisibilityOff, null) }, modifier = Modifier.clickable { scope.launch { repo.setMinor(bookId, name, !p.minor) }; onDismiss() })
                 ListItem(headlineContent = { Text("Не персонаж", color = MaterialTheme.colorScheme.error) }, supportingContent = { Text("Убрать и больше не добавлять") },
@@ -259,7 +260,7 @@ fun IntelEmpty(bookId: String, text: String) {
         Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         when {
             pr?.running == true -> {
-                LinearProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.fillMaxWidth())
+                androidx.compose.material3.LinearWavyProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.fillMaxWidth())
                 Text("ИИ читает книгу: ${pr.done} из ${pr.total} частей", style = MaterialTheme.typography.labelLarge)
             }
             else -> {
@@ -281,7 +282,7 @@ fun IntelProgressBar(bookId: String) {
     val pr = p[bookId] ?: return
     if (!pr.running) return
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        LinearProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.weight(1f))
+        androidx.compose.material3.LinearWavyProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.weight(1f))
         Text("  ${pr.done}/${pr.total}", style = MaterialTheme.typography.labelMedium)
         TextButton(onClick = { repo.cancel(bookId) }) { Text("Стоп") }
     }
@@ -301,4 +302,49 @@ fun rememberMoment(bookId: String, intel: Intel): MutableIntState {
         prev = last
     }
     return st
+}
+
+/** The moment as one chip: «Глава 3 · ты здесь ▾»; tapping opens the slider, a play-through and renaming. */
+@Composable
+fun MomentChip(intel: Intel, value: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val units = intel.units
+    if (units.isEmpty()) return
+    val last = units.indexOfLast { it.doneTo > it.start }.coerceAtLeast(0)
+    var open by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf(false) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        if (value >= last) onChange(0)
+        var v = if (value >= last) 0 else value
+        while (playing && v < last) { kotlinx.coroutines.delay(900); v++; onChange(v) }
+        playing = false
+    }
+    Box(modifier) {
+        AssistChip(onClick = { open = true }, label = {
+            Text((units.getOrNull(value)?.title ?: "") + if (value == last) " · ты здесь" else "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }, leadingIcon = { Icon(Icons.Rounded.MenuBook, null, Modifier.size(18.dp)) }, trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) })
+        DropdownMenu(open, { open = false; playing = false }, Modifier.widthIn(min = 280.dp)) {
+            Column(Modifier.padding(16.dp, 8.dp).width(300.dp)) {
+                Text("На момент: " + (units.getOrNull(value)?.title ?: ""), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                Text("Часть ${value + 1} из ${last + 1}" + if (last < units.size - 1) " · дальше ещё не прочитано" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (last > 0) Slider(value = value.toFloat(), onValueChange = { v -> playing = false; (v + .5f).toInt().coerceIn(0, last).let { if (it != value) onChange(it) } }, valueRange = 0f..last.toFloat())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (last > 0) FilledTonalIconButton(onClick = { playing = !playing }) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Пауза" else "Проиграть по частям") }
+                    TextButton(onClick = { playing = false; onChange(last) }, enabled = value != last) { Text("Где я сейчас") }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { rename = true }) { Icon(Icons.Rounded.Edit, "Переименовать часть") }
+                }
+            }
+        }
+    }
+    if (rename) {
+        var t by remember { mutableStateOf(units.getOrNull(value)?.title ?: "") }
+        AlertDialog(onDismissRequest = { rename = false }, title = { Text("Название части") },
+            text = { OutlinedTextField(t, { t = it }, singleLine = true, placeholder = { Text("Например, «Глава 3. Флоренция»") }) },
+            confirmButton = { TextButton(onClick = { scope.launch { IntelRepo.get(ctx).renameUnit(intel.bookId, value, t) }; rename = false }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { rename = false }) { Text("Отмена") } })
+    }
 }

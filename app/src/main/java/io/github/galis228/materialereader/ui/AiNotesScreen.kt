@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
 import android.content.Intent
@@ -95,7 +96,7 @@ fun AiTabScreen(onBook: (String) -> Unit, onModels: () -> Unit, onOpenAt: (Strin
                     Box(Modifier.sharedTool("aibook-${b.id}")) {
                         BookCover(b, Modifier.fillMaxWidth().aspectRatio(0.68f))
                         if (count > 0) Badge(Modifier.align(Alignment.TopEnd).padding(6.dp), containerColor = MaterialTheme.colorScheme.primary) { Text("$count") }
-                        if (pr?.running == true) LinearProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
+                        if (pr?.running == true) androidx.compose.material3.LinearWavyProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(b.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)

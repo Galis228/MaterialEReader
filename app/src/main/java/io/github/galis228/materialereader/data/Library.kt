@@ -73,6 +73,10 @@ data class BookEntry(
     val genres: List<String> = emptyList(),
     /** Printed pages, from online data; 0 = unknown. */
     val pages: Int = 0,
+    /** Comics: reading direction of this book — 0 as in settings, 1 left to right, 2 right to left (manga). */
+    val rtl: Int = 0,
+    /** Reader settings for this book only (JSON of the changed keys); empty = the common settings. */
+    val bookPrefs: String = "",
 ) {
     val started get() = lastOpenedAt > 0L
     val finished get() = when (readMark) { 1 -> true; 2 -> false; else -> progress >= 0.98f }
@@ -120,12 +124,26 @@ class Library private constructor(private val ctx: Context) {
             if (format.isComic) {
                 file.writeBytes(bytes)
                 try {
+                    // a PDF with a real text layer is a book, not pictures: fonts, reflow and the AI work in it
+                    if (format == io.github.galis228.materialereader.parse.BookFormat.PDF && io.github.galis228.materialereader.parse.PdfText.supported) {
+                        val text = runCatching { io.github.galis228.materialereader.parse.PdfText.extract(file) }.getOrDefault("")
+                        val pageCount = runCatching { ComicArchive.open(file, format).use { it.pages.size } }.getOrDefault(1).coerceAtLeast(1)
+                        if (text.length >= 1500 && text.length / pageCount >= 400) {
+                            val cover = runCatching { ComicArchive.open(file, format).use { it.page(0) } }.getOrNull()
+                            file.delete()
+                            val b = importBytes(text.toByteArray(), name.substringBeforeLast('.') + ".txt", sourceUri).getOrThrow()
+                            if (cover != null && !b.hasCover && saveCover(b.id, cover)) editBook(b.id) { it.copy(hasCover = true, coverRev = System.currentTimeMillis()) }
+                            return@runCatching entry(b.id) ?: b
+                        }
+                    }
                     ComicArchive.open(file, format).use { comic ->
-                        val title = name.substringBeforeLast('.').replace('_', ' ')
+                        val info = ComicArchive.comicInfo(file, format)
+                        val title = info["Title"]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').replace('_', ' ')
                         val hasCover = saveCover(id, comic.page(0))
-                        val ser = ComicArchive.seriesOf(title)
-                        entry = BookEntry(id, title, "", format, fileName, hasCover, comic.pages.size, 0, sourceUri = sourceUri,
-                            series = ser?.first ?: "", seriesIndex = ser?.second ?: 0f)
+                        val ser = info["Series"]?.takeIf { it.isNotBlank() }?.let { it to (info["Number"]?.toFloatOrNull() ?: 0f) } ?: ComicArchive.seriesOf(title)
+                        val manga = info["Manga"]?.equals("YesAndRightToLeft", true) == true
+                        entry = BookEntry(id, title, info["Writer"].orEmpty(), format, fileName, hasCover, comic.pages.size, 0, sourceUri = sourceUri,
+                            series = ser?.first ?: "", seriesIndex = ser?.second ?: 0f, rtl = if (manga) 2 else 0)
                     }
                 } catch (e: Throwable) { file.delete(); throw e }
             } else {
@@ -208,6 +226,12 @@ class Library private constructor(private val ctx: Context) {
             entry(b.id) ?: b
         }
     }
+
+    /** Reading direction of one comic: 0 as in settings, 1 left to right, 2 right to left. */
+    suspend fun setRtl(id: String, rtl: Int) = editBook(id) { it.copy(rtl = rtl) }
+
+    /** Reader settings kept for one book (empty = the common ones). */
+    suspend fun setBookPrefs(id: String, json: String) = editBook(id) { it.copy(bookPrefs = json) }
 
     suspend fun open(id: String): ParsedBook = withContext(Dispatchers.IO) {
         cached?.takeIf { it.first == id }?.let { return@withContext it.second }
@@ -503,6 +527,7 @@ class Library private constructor(private val ctx: Context) {
             put("shelves", JSONArray(b.shelves)); put("series", b.series); put("seriesIndex", b.seriesIndex.toDouble())
             put("hidden", b.hidden); put("finishedAt", b.finishedAt)
             put("description", b.description); put("year", b.year); put("genres", JSONArray(b.genres)); put("pages", b.pages)
+            put("rtl", b.rtl); put("bookPrefs", b.bookPrefs)
             put("highlights", JSONArray().apply {
                 b.highlights.forEach { h -> put(JSONObject().put("block", h.block).put("color", h.color).put("note", h.note).put("created", h.createdAt).put("start", h.start).put("end", h.end)) }
             })
@@ -547,6 +572,7 @@ class Library private constructor(private val ctx: Context) {
                     o.optString("description"), o.optString("year"),
                     o.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                     o.optInt("pages"),
+                    o.optInt("rtl"), o.optString("bookPrefs"),
                 )
             }.getOrNull()
         }

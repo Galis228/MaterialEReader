@@ -33,10 +33,14 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4
         if: steps.check.outputs.skip != 'true'
+
+      - name: Android SDK 37.2 (Material 3 1.5 needs it)
+        if: steps.check.outputs.skip != 'true'
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" > /dev/null
 
       - name: Decode signing key
         if: steps.check.outputs.skip != 'true'

@@ -144,13 +144,15 @@ fun SelectionSheet(
     fun explain() {
         job?.cancel(); error = null; meaning = ""
         job = scope.launch {
-            status = "Спрашиваю ИИ…"
             runCatching {
-                Ai.get(ctx).stream(
-                    "Ты — толковый словарь для читателя. Отвечай коротко, на языке вопроса.",
-                    "Объясни значение «$selected» в этом предложении: «${sentenceAround(blockText, sel.start until sel.end)}». " +
-                        "Одно-два предложения, затем 2–3 синонима.", 0.2f, 300,
-                ).collect { meaning = visibleAnswer(it); status = null }
+                // a dictionary works offline: the model on the phone answers first, the cloud only if there is none
+                val ai = Ai.get(ctx)
+                val sys = "Ты — толковый словарь для читателя. Отвечай коротко, на языке вопроса."
+                val user = "Объясни значение «$selected» в этом предложении: «${sentenceAround(blockText, sel.start until sel.end)}». Одно-два предложения, затем 2–3 синонима."
+                val local = runCatching { ai.onDevice() }.getOrNull()
+                status = if (local != null) "Смотрю в словаре на телефоне…" else "Спрашиваю ИИ…"
+                (if (local != null) ai.streamWith(local, io.github.galis228.materialereader.ai.AiTask.WORDS, sys, user, 0.2f, 300) else ai.stream(sys, user, 0.2f, 300))
+                    .collect { meaning = visibleAnswer(it); status = null }
                 if (bookId.isNotEmpty()) io.github.galis228.materialereader.ai.AiHistory.get(ctx).add(io.github.galis228.materialereader.ai.AiNote(
                     System.currentTimeMillis(), bookId, bookTitle, "Значение слова", selected, meaning.orEmpty(), blockIndex, "", System.currentTimeMillis()))
             }.onFailure { status = null; meaning = null; error = it.message ?: "ИИ не ответил" }

@@ -363,6 +363,13 @@ class Ai private constructor(private val ctx: Context) {
         get() = prefs.getBoolean("all_offline", false)
         set(v) { prefs.edit().putBoolean("all_offline", v).apply() }
 
+    /** A model on the phone, if there is one: Gemini Nano first, then a downloaded file. For quick lookups that need no internet. */
+    suspend fun onDevice(): ModelRef? = when {
+        nano.available() -> ModelRef("nano")
+        local.models().isNotEmpty() -> ModelRef("file:" + (settings.model.takeIf { it.isNotBlank() && local.find(it) != null } ?: local.models().first().name))
+        else -> null
+    }
+
     /** The model that will really run [task], with «Всё офлайн» applied. */
     suspend fun effectiveModel(task: AiTask): ModelRef = resolve(modelFor(task))
 

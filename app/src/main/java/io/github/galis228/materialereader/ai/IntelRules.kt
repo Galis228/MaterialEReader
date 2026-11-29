@@ -137,6 +137,9 @@ object IntelRules {
     fun looksNameless(name: String): Boolean {
         val n = name.trim()
         if (n.isEmpty()) return true
+        // «лорд Эмброуз», «доктор Фауст»: a title before a proper name is still a name
+        val words = n.split(' ').filter { it.isNotBlank() }
+        if (words.size >= 2 && words[0].lowercase() in TextFacts.TITLES && words.drop(1).any { it.first().isUpperCase() }) return false
         if (n.first().isLowerCase()) return true
         return Regex("^(юноша|девушка|мужчина|женщина|старик|старуха|человек|незнакомец|незнакомка|некто|солдат|стражник|слуга|мальчик|девочка)(?![\\p{L}])", RegexOption.IGNORE_CASE).containsMatchIn(n)
     }

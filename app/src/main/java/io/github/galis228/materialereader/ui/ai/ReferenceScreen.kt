@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import androidx.compose.foundation.clickable
@@ -42,7 +43,7 @@ fun ReferenceScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt
     ToolScaffold("Справочник", bc?.let { "«${it.entry.title}» · ${it.intel.entries.size} статей" } ?: "", "tool-ref", onBack, actions = {
         IconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, "Своя статья") }
     }) {
-        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@ToolScaffold }
+        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         if (intel.entries.isEmpty()) { IntelEmpty(bookId, "Справочник наполнится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         IntelProgressBar(bookId)

@@ -158,12 +158,25 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {},
     val entry = remember(id) { library.entry(id) }
     LaunchedEffect(id) { kotlinx.coroutines.delay(1500); io.github.galis228.materialereader.data.Reminders.updateShortcuts(ctx) }
     val settingsScope = rememberCoroutineScope()
-    val s = settings ?: run { Box(Modifier.fillMaxSize()); return }
+    val common = settings ?: run { Box(Modifier.fillMaxSize()); return }
+    // a book may keep its own font, size and colors
+    var bookPrefs by remember(id) { mutableStateOf(entry?.bookPrefs.orEmpty()) }
+    val s = io.github.galis228.materialereader.data.BookPrefs.apply(common, bookPrefs)
     // Night theme by the clock: re-checked every minute while reading
-    val nightNow by produceState(isNightHour()) { while (true) { kotlinx.coroutines.delay(60_000); value = isNightHour() } }
+    val nightNow by produceState(isNightHour(s.nightFrom, s.nightTo), s.nightFrom, s.nightTo) { while (true) { value = isNightHour(s.nightFrom, s.nightTo); kotlinx.coroutines.delay(60_000) } }
     val shown = if (s.autoNight && nightNow) s.copy(theme = io.github.galis228.materialereader.data.ReaderTheme.NIGHT, textColor = 0L, bgColor = 0L) else s
     val colors = pageColors(shown, MaterialTheme.colorScheme)
-    val onSettings: (ReaderSettings) -> Unit = { new -> val base = s; settingsScope.launch { repo.update(new, base) } }
+    val onSettings: (ReaderSettings) -> Unit = { new ->
+        if (bookPrefs.isBlank()) { val base = s; settingsScope.launch { repo.update(new, base) } }
+        else {
+            val bp = io.github.galis228.materialereader.data.BookPrefs.of(new); bookPrefs = bp
+            settingsScope.launch { library.setBookPrefs(id, bp); repo.update(io.github.galis228.materialereader.data.BookPrefs.keepCommon(new, common), common) }
+        }
+    }
+    val onPerBook: (Boolean) -> Unit = { on ->
+        val bp = if (on) io.github.galis228.materialereader.data.BookPrefs.of(s) else ""
+        bookPrefs = bp; settingsScope.launch { library.setBookPrefs(id, bp) }
+    }
 
     if (entry?.isComic == true) {
         ComicReader(entry, s, colors, onSettings, onBack, onOpenBook)
@@ -187,6 +200,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {},
                 id = id, book = st.book, startBlock = startAt?.first ?: entry?.position ?: 0, startOffset = if (startAt != null) 0 else entry?.offset ?: 0,
                 startChar = startAt?.second ?: entry?.charPos ?: 0, settings = s, colors = colors, onSettings = onSettings, onBack = onBack, onAppSettings = onAppSettings,
                 onAiTool = onAiTool, onAiHub = onAiHub, lastOpenedAt = entry?.lastOpenedAt ?: 0L,
+                perBook = bookPrefs.isNotBlank(), onPerBook = onPerBook,
             )
         }
     }
@@ -212,9 +226,9 @@ class ReaderController {
     var autoScroll by mutableStateOf(false)
 }
 
-private fun isNightHour(): Boolean {
+private fun isNightHour(from: Int = 21, to: Int = 7): Boolean {
     val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    return h >= 21 || h < 7
+    return if (from > to) h >= from || h < to else h in from until to
 }
 
 @OptIn(FlowPreview::class)
@@ -224,6 +238,7 @@ private fun BookReader(
     settings: ReaderSettings, colors: PageColors,
     onSettings: (ReaderSettings) -> Unit, onBack: () -> Unit, onAppSettings: () -> Unit,
     onAiTool: (tool: String, focus: String?, from: Int?, to: Int?) -> Unit = { _, _, _, _ -> }, onAiHub: () -> Unit = {}, lastOpenedAt: Long = 0L,
+    perBook: Boolean = false, onPerBook: (Boolean) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val library = Library.get(ctx)
@@ -265,7 +280,7 @@ private fun BookReader(
         IntArray(book.blocks.size + 1).also { a -> book.blocks.forEachIndexed { i, b -> a[i + 1] = a[i] + countWords(b.text) } }
     }
     val chapterIndex by remember(book) { derivedStateOf { book.chapters.indexOfLast { it.startBlock <= ctl.block }.coerceAtLeast(0) } }
-    // «Дочитывать вместе со мной»: the AI reads on as each chapter is finished
+    // «ИИ читает со мной»: the AI reads on as each chapter is finished
     LaunchedEffect(chapterIndex) {
         if (!ctx.getSharedPreferences("ai_seen", 0).getBoolean("auto_$id", false)) return@LaunchedEffect
         kotlinx.coroutines.delay(4000)
@@ -588,7 +603,7 @@ private fun BookReader(
     }
 
     when (sheet) {
-        Sheet.TEXT -> TextSettingsSheet(settings, onSettings) { sheet = null }
+        Sheet.TEXT -> TextSettingsSheet(settings, onSettings, perBook, onPerBook) { sheet = null }
         Sheet.TOC -> TocSheet(
             book, chapterIndex, bookmarks,
             onPick = { idx -> sheet = null; uiVisible = false; go(book.chapters[idx].startBlock, 0) },

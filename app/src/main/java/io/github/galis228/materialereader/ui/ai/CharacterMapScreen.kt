@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import android.content.ContentValues
@@ -26,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -68,22 +71,51 @@ fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpe
     val bc = rememberBookCtx(bookId)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     ToolScaffold("Персонажи", bc?.let { "«${it.entry.title}» · ${it.intel.people.size} перс." } ?: "", "tool-map", onBack) {
-        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@ToolScaffold }
+        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         if (intel.people.isEmpty()) { IntelEmpty(bookId, "Карта появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         IntelProgressBar(bookId)
         var t by rememberMoment(bookId, intel)
         var center by rememberSaveable(bookId) { mutableStateOf(focus?.let { intel.person(it)?.name } ?: intel.people.values.maxByOrNull { it.mentions }!!.name) }
         LaunchedEffect(focus) { focus?.let { f -> intel.person(f)?.let { center = it.name; tab = 0 } } }
-        PrimaryTabRow(selectedTabIndex = tab) {
-            listOf("Фокус", "Семьи", "Список").forEachIndexed { i, s -> Tab(tab == i, { tab = i }, text = { Text(s) }) }
+        var full by rememberSaveable { mutableStateOf(false) }
+        val body: @Composable ColumnScope.() -> Unit = {
+            PrimaryTabRow(selectedTabIndex = tab) {
+                listOf("Связи", if (intel.groupsMode) "Группы" else "Семьи", "Список").forEachIndexed { i, s -> Tab(tab == i, { tab = i }, text = { Text(s) }) }
+            }
+            val goFocus: (String) -> Unit = { center = it; tab = 0 }
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                MomentChip(intel, t, { t = it }, Modifier.weight(1f, false))
+                Spacer(Modifier.weight(1f))
+                PersonSearch(intel, t, goFocus)
+                IconButton(onClick = { full = !full }) { Icon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Свернуть" else "Во весь экран") }
+            }
+            when (tab) {
+                0 -> FocusView(bookId, intel, t, center, { center = it }, onOpenAt)
+                1 -> FamiliesView(bookId, intel, t, goFocus)
+                else -> PeopleList(bookId, intel, t, goFocus)
+            }
         }
-        MomentSlider(intel, t, { t = it })
-        val goFocus: (String) -> Unit = { center = it; tab = 0 }
-        when (tab) {
-            0 -> FocusView(bookId, intel, t, center, { center = it }, onOpenAt)
-            1 -> FamiliesView(bookId, intel, t, goFocus)
-            else -> PeopleList(bookId, intel, t, goFocus)
+        if (full) androidx.compose.ui.window.Dialog({ full = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { Column(Modifier.fillMaxSize().systemBarsPadding()) { body() } }
+        } else body()
+    }
+}
+
+/** A magnifier that finds a hero by any of their names and puts them in the middle. */
+@Composable
+private fun PersonSearch(intel: Intel, t: Int, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Search, "Найти героя") }
+        DropdownMenu(open, { open = false; q = "" }) {
+            OutlinedTextField(q, { q = it }, Modifier.padding(12.dp, 4.dp).width(260.dp), singleLine = true, placeholder = { Text("Имя или прозвище") }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
+            val found = intel.people.values.filter { alive(it, t) && q.isNotBlank() && (it.name.contains(q.trim(), true) || it.aliases.any { a -> a.contains(q.trim(), true) }) }
+                .sortedByDescending { it.mentions }.take(8)
+            found.forEach { p -> DropdownMenuItem(text = { Column { Text(p.name); if (p.about.isNotBlank()) Text(p.about, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                leadingIcon = { Avatar(p.name, groupColor(p.group), 24) }, onClick = { open = false; q = ""; onPick(p.name) }) }
+            if (q.isNotBlank() && found.isEmpty()) Text("Никого не нашлось", Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -104,10 +136,22 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
     var edge by remember { mutableStateOf<IRel?>(null) }
     var panel by remember { mutableStateOf<String?>(null) }
     var fix by remember { mutableStateOf<String?>(null) }
+    var personSheet by remember { mutableStateOf(false) }
     val rels = remember(intel, t, typesOn) { intel.relsAt(t).filter { it.type in typesOn } }
     val nb = remember(rels) { rels.flatMap { listOf(it.a to it, it.b to it) }.groupBy({ it.first }, { it.second }) }
     fun neighbours(n: String) = nb[n].orEmpty().map { if (it.a == n) it.b else it.a }.distinct()
     val maxM = remember(intel) { intel.people.values.maxOf { it.mentions }.coerceAtLeast(1) }
+    if (intel.rels.isEmpty()) {
+        // one lonely circle says nothing: say what happened and offer to read again
+        Card(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ИИ не нашёл связей между героями", style = MaterialTheme.typography.titleMedium)
+                Text("Так бывает, если модель ответила неполно. Можно перечитать книгу до твоего места — связи соберутся заново.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = { scope.launch { repo.reread(bookId, repo.bookModel(bookId), intel.readTo) } }) { Text("Перечитать") }
+            }
+        }
+        return
+    }
 
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(REL_TYPES.toList()) { (k, v) ->
@@ -154,7 +198,7 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
                 .pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(.5f, 3f); pan += p } }
                 .pointerInput(posMap, zoom, pan, rels) {
                     fun screen(x: Float, y: Float): Offset { val r = mapRadius(size.width.toFloat(), size.height.toFloat()); return Offset(size.width / 2f - 20.dp.toPx() + (x * r) * zoom + pan.x, size.height / 2f + (y * r) * zoom + pan.y) }
-                    detectTapGestures(onLongPress = { tap ->
+                    detectTapGestures(onDoubleTap = { zoom = 1f; pan = Offset.Zero }, onLongPress = { tap ->
                         val now = interpolate(from, to, 1f)
                         now.entries.minByOrNull { (_, v) -> (screen(v.first, v.second) - tap).getDistance() }
                             ?.takeIf { (_, v) -> (screen(v.first, v.second) - tap).getDistance() < 34.dp.toPx() }?.let { fix = it.key }
@@ -165,7 +209,7 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
                             if (pathMode) {
                                 val pick = (pathPick + hit.key).distinct()
                                 if (pick.size == 2) { path = bfs(pick[0], pick[1]) { neighbours(it) }; if (path == null) io.github.galis228.materialereader.ui.ai.toast(ctx, "Пока не связаны"); pathPick = emptyList() } else pathPick = pick
-                            } else { panel = null; onCenter(hit.key) }
+                            } else if (hit.key == centreName) personSheet = true else { panel = null; onCenter(hit.key) }
                             return@detectTapGestures
                         }
                         // a tie: the nearest line within reach
@@ -221,7 +265,7 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
                     val tl = measurer.measure(initials(n), TextStyle(fontSize = (rad / density * .62f).sp, color = Color.White, fontWeight = FontWeight.Bold))
                     drawText(tl, topLeft = o - Offset(tl.size.width / 2f, tl.size.height / 2f), alpha = alpha)
                 }
-                if (freshOn && p.first == t && t > 0 && v.third <= 1) drawCircle(Color(0xFFE8710A), 5.dp.toPx(), o + Offset(rad * .75f, -rad * .75f))
+                if (freshOn && p.first == t && t > 0 && v.third <= 1) drawCircle(Color(0xFFE8710A), rad + 3.5f.dp.toPx(), o, style = Stroke(2.5f.dp.toPx()))
                 taken += androidx.compose.ui.geometry.Rect(o.x - rad, o.y - rad, o.x + rad, o.y + rad)
             }
             // names: inside the canvas, never on top of each other (a long one is shortened to the first name)
@@ -250,6 +294,16 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
                 drawText(tl, topLeft = Offset(rc.left + 3, rc.top))
             }
         }
+        val newcomers = remember(intel, t) { if (t == 0) emptyList() else intel.people.values.filter { it.first == t && !it.minor }.sortedByDescending { it.mentions } }
+        if (newcomers.isNotEmpty() && path == null) {
+            val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "new").animateFloat(.55f, 1f,
+                androidx.compose.animation.core.infiniteRepeatable(tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "a")
+            var k by remember(t) { mutableIntStateOf(0) }
+            Surface(onClick = { onCenter(newcomers[k % newcomers.size].name); k++ }, Modifier.align(Alignment.TopStart).padding(10.dp).graphicsLayer { alpha = pulse },
+                shape = RoundedCornerShape(50), color = Color(0xFFE8710A)) {
+                Text("+${newcomers.size} ${if (newcomers.size == 1) "новый" else "новых"}", Modifier.padding(12.dp, 6.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+            }
+        }
         Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SmallFloatingActionButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(3f) }) { Icon(Icons.Rounded.Add, "Приблизить") }
             SmallFloatingActionButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Icon(Icons.Rounded.Remove, "Отдалить") }
@@ -275,6 +329,33 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
                 Text(pth.zipWithNext().joinToString("\n") { (a, b) -> "${b.substringBefore(' ')} — " + (rels.firstOrNull { r -> setOf(r.a, r.b) == setOf(a, b) }?.let { seen(intel, it, a).second } ?: "") + " для ${a.substringBefore(' ')}" }, style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = { path = null; pathMode = false }) { Text("Готово") }
             } else intel.people[centreName]?.let { p ->
+                Row(Modifier.fillMaxWidth().clickableNoRipple { personSheet = true }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(p.about, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Rounded.ExpandLess, "Подробнее")
+                }
+            }
+        }
+    }
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+        items(intel.people.values.filter { alive(it, t) && it.name != centreName && !it.minor }.sortedByDescending { it.mentions }.take(40), key = { it.name }) { p ->
+            AssistChip(onClick = { onCenter(p.name) }, label = { Text(p.name) }, leadingIcon = { Avatar(p.name, groupColor(p.group), 22) })
+        }
+    }
+    edge?.let { e -> RelSheet(bookId, intel, e, onCenter = { edge = null; onCenter(it) }) { edge = null } }
+    fix?.let { n -> PersonFixSheet(bookId, intel, n) { fix = null } }
+    if (personSheet) intel.people[centreName]?.let { p ->
+        CloseableSheet({ personSheet = false; panel = null }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(p.name, groupColor(p.group), 44)
+                Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = { personSheet = false; fix = p.name }) { Icon(Icons.Rounded.Edit, "Исправить") }
+            }
+            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(buildString { append(p.group.ifBlank { "—" }); append(" · связей: ${neighbours(p.name).size} · упоминаний: ${p.mentions}") }, style = MaterialTheme.typography.labelMedium, color = groupColor(p.group))
                 Text(p.about, style = MaterialTheme.typography.bodyMedium)
                 if (p.aliases.isNotEmpty()) Text("Он же: " + p.aliases.take(5).joinToString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -295,16 +376,16 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
                         TextButton(onClick = { scope.launch { repo.edit(bookId) { it.people[p.name]?.note = text.trim() } }; panel = null }) { Text("Сохранить") }
                     }
                 }
+            
+                Text("Связи", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge)
+                tiesOf(intel, p.name, rels).forEach { (o, w) ->
+                    Row(Modifier.fillMaxWidth().clickableNoRipple { personSheet = false; onCenter(o) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(o, groupColor(intel.people[o]?.group ?: ""), 26); Text(o, Modifier.padding(start = 10.dp).weight(1f)); Text(w, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-        items(intel.people.values.filter { alive(it, t) && it.name != centreName && !it.minor }.sortedByDescending { it.mentions }.take(40), key = { it.name }) { p ->
-            AssistChip(onClick = { onCenter(p.name) }, label = { Text(p.name) }, leadingIcon = { Avatar(p.name, groupColor(p.group), 22) })
-        }
-    }
-    edge?.let { e -> RelSheet(bookId, intel, e, onCenter = { edge = null; onCenter(it) }) { edge = null } }
-    fix?.let { n -> PersonFixSheet(bookId, intel, n) { fix = null } }
 }
 
 @Composable

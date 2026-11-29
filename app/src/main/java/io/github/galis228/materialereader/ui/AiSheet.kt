@@ -143,6 +143,7 @@ fun AiSheet(
                     Text("Книга до этого места", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     BOOK_TILES.chunked(3).forEach { row -> TileRow(row, 3) { t -> onTool(t.tool, null) } }
                     if (bookId.isNotEmpty()) OutlinedButton(onClick = onHub, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.AutoStories, null); Text("  Всё о книге: сюжет, похожие, ответы") }
+                    if (bookId.isNotEmpty()) ReadAlong(bookId, block)
                 }
             } else Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 status?.let {
@@ -159,6 +160,31 @@ fun AiSheet(
             if (busy) TextButton(onClick = { job?.cancel() }, modifier = Modifier.align(Alignment.End)) {
                 Icon(Icons.Rounded.Stop, null); Text(" Остановить", fontWeight = FontWeight.Medium)
             }
+        }
+    }
+}
+
+/** «ИИ читает со мной»: the AI works through the book chapter by chapter as you read, never past your place. */
+@Composable
+private fun ReadAlong(bookId: String, block: Int) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("ai_seen", 0) }
+    var on by remember { mutableStateOf(prefs.getBoolean("auto_$bookId", false)) }
+    Surface(onClick = {
+        on = !on
+        prefs.edit().putBoolean("auto_$bookId", on).apply()
+        if (on) IntelRepo.get(ctx).update(bookId, block + 1)
+    }, shape = RoundedCornerShape(16.dp), color = if (on) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Sync, null)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("ИИ читает со мной", style = MaterialTheme.typography.titleSmall)
+                Text(if (on) "Дочитал главу — обновились персонажи, хронология и пересказ. Дальше твоего места — нет" else "ИИ будет разбирать книгу по ходу чтения",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(10.dp))
+            Switch(on, null)
         }
     }
 }

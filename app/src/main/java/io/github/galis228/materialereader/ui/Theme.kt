@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
 import androidx.compose.ui.unit.dp
@@ -67,7 +68,8 @@ fun AppTheme(content: @Composable () -> Unit) {
         background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black,
         surfaceContainerLow = Color(0xFF0B0B0D), surfaceContainer = Color(0xFF111114),
     )
-    MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+    // Material 3 Expressive: springy motion, rounder shapes and the new components
+    androidx.compose.material3.MaterialExpressiveTheme(colorScheme = scheme, motionScheme = androidx.compose.material3.MotionScheme.expressive(), shapes = AppShapes, content = content)
 }
 
 private val AppShapes = androidx.compose.material3.Shapes(

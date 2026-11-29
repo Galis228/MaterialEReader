@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
 import androidx.compose.runtime.collectAsState
@@ -171,7 +172,7 @@ fun CatalogScreen(onBack: () -> Unit, onOpenBook: (String) -> Unit, initialQuery
                     }, label = { Text(name) })
                 }
             }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading) androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             error?.let { msg ->
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(msg, color = MaterialTheme.colorScheme.error)

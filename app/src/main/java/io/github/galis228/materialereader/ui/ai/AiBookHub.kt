@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import androidx.compose.animation.AnimatedVisibility
@@ -139,14 +140,14 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Ещё") }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("Модели ИИ") }, leadingIcon = { Icon(Icons.Rounded.Memory, null) }, onClick = { menu = false; onModels() })
-                        DropdownMenuItem(text = { Text("Дочитывать вместе со мной") }, leadingIcon = { Icon(Icons.Rounded.Sync, null) },
+                        DropdownMenuItem(text = { Text("ИИ читает со мной") }, leadingIcon = { Icon(Icons.Rounded.Sync, null) },
                             trailingIcon = { Switch(auto, null) }, onClick = { auto = !auto; prefs.edit().putBoolean("auto_$bookId", auto).apply() })
                         DropdownMenuItem(text = { Text("Перечитать начисто…") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }, onClick = { menu = false; pick = "reread" })
                         DropdownMenuItem(text = { Text("Забыть всё о книге") }, leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) }, onClick = { menu = false; confirmForget = true })
                     }
                 },
             )
-            if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@Column }
+            if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@Column }
             val intel = bc.intel
             LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item(key = "head") {
@@ -169,7 +170,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                             Column(Modifier.padding(14.dp)) {
                                 if (pr?.running == true) {
                                     Text(pr.paused ?: "ИИ читает: ${pr.done} из ${pr.total} частей", fontWeight = FontWeight.SemiBold)
-                                    LinearProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                                    androidx.compose.material3.LinearWavyProgressIndicator(progress = { if (pr.total == 0) 0f else pr.done.toFloat() / pr.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
                                     TextButton(onClick = { repo.cancel(bookId) }) { Text("Остановить") }
                                 } else if (trial) {
                                     Text("Первая глава прочитана", fontWeight = FontWeight.SemiBold)
@@ -341,7 +342,7 @@ private fun AnswerSheet(n: AiNote, intel: Intel?, streaming: Boolean, onOpenTool
         Text(n.query.ifEmpty { n.kind }, Modifier.padding(end = 0.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(listOf(n.kind, n.chapter).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) { RichAnswer(n.answer) }
-        if (streaming) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (streaming) androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth())
         else if (intel != null) {
             // links: everyone and everything from the answer that the AI knows about
             val people = intel.people.values.filter { p -> (listOf(p.name) + p.aliases).any { it.length > 2 && n.answer.contains(it) } }.take(6)

@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun WordsScreen(onBack: () -> Unit) {
+fun WordsScreen(onBack: () -> Unit, onQuotes: () -> Unit = {}) {
     val ctx = LocalContext.current
     val words = remember { Words.get(ctx) }
     val all by words.all.collectAsState()
@@ -66,7 +66,8 @@ fun WordsScreen(onBack: () -> Unit) {
     var toDelete by remember { mutableStateOf<Word?>(null) }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Слова") }, navigationIcon = { if (!LocalInTab.current) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } })
+        TopAppBar(title = { Text("Слова") }, navigationIcon = { if (!LocalInTab.current) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },
+            actions = { TextButton(onClick = onQuotes) { Text("Цитаты") } })
     }) { pad ->
         if (all.isEmpty()) {
             Box(Modifier.padding(pad).fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {

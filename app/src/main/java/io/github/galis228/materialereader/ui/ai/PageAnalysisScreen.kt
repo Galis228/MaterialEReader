@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import androidx.compose.animation.AnimatedContent
@@ -108,7 +109,7 @@ fun PageAnalysisScreen(bookId: String, from: Int, to: Int, mode0: String?, onBac
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
             AnimatedContent("$mode/$deep", transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") { key ->
                 val a = answers[key]
-                if (a.isNullOrBlank()) Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { if (text == null || busy == key) CircularProgressIndicator() }
+                if (a.isNullOrBlank()) Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { if (text == null || busy == key) androidx.compose.material3.LoadingIndicator() }
                 else RichAnswer(a, Modifier.padding(bottom = 24.dp))
             }
         }
@@ -129,6 +130,6 @@ private fun SentenceSheet(s: String, sys: String, onDismiss: () -> Unit) {
     CloseableSheet(onDismiss) {
         Text("«$s»", Modifier.padding(end = 0.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
-        if (out.isBlank()) LinearProgressIndicator(Modifier.fillMaxWidth()) else RichAnswer(out)
+        if (out.isBlank()) androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth()) else RichAnswer(out)
     }
 }

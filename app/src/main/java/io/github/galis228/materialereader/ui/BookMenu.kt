@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui
 
 import androidx.compose.material.icons.rounded.Person
@@ -292,7 +293,7 @@ private fun CoverSheet(book: BookEntry, onDismiss: () -> Unit) {
             Text("Найдено в интернете", style = MaterialTheme.typography.titleSmall)
             val list = found
             when {
-                busy || list == null -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                busy || list == null -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
                 list.isEmpty() -> Text("Ничего не нашлось по названию. Попробуй Google Картинки или галерею.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> LazyVerticalGrid(GridCells.Adaptive(96.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),

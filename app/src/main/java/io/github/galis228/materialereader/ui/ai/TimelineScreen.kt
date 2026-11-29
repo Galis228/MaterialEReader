@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
 import android.content.Intent
@@ -79,7 +80,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
         }
         IconButton(onClick = { bc?.let { share(ctx, it.entry.title, it.intel, worldOrder) } }) { Icon(Icons.Rounded.IosShare, "Конспект") }
     }) {
-        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }; return@ToolScaffold }
+        if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         DisposableEffect(bookId) { onDispose { prefs.edit().putInt("time_$bookId", intel.units.indexOfLast { it.doneTo > it.start }).apply() } }
         if (intel.events.isEmpty()) { IntelEmpty(bookId, "Хронология появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
