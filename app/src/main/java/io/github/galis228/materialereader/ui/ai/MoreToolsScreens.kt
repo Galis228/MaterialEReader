@@ -202,7 +202,7 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
                                 fontWeight = if (main) FontWeight.Bold else FontWeight.Medium, color = st.ink.copy(alpha = if (on) 1f else .4f), textAlign = TextAlign.Center,
                                 shadow = androidx.compose.ui.graphics.Shadow(st.paper, blurRadius = 6f)),
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, constraints = androidx.compose.ui.unit.Constraints(maxWidth = (w * .3f).toInt()))
-                            drawText(tl, topLeft = Offset((o.x - tl.size.width / 2f).coerceIn(4f, w - tl.size.width - 4f), o.y + 4f * dens))
+                            drawText(tl, topLeft = Offset((o.x - tl.size.width / 2f).coerceIn(4f, maxOf(4f, w - tl.size.width - 4f)), o.y + 4f * dens))
                         }
                     }
                     // compass
@@ -452,6 +452,8 @@ private fun ThemeChart(series: List<Triple<String, Color, List<Float>>>, cfg: Th
     Canvas(modifier) {
         val n = series.firstOrNull()?.third?.size ?: return@Canvas
         val top = if (cfg.names) 18.dp.toPx() else 8.dp.toPx()
+        // while a chart opens or folds it can be only a few pixels tall: nothing to draw yet
+        if (n == 0 || size.height < top + 8.dp.toPx() || size.width < 16.dp.toPx()) return@Canvas
         val h = size.height - top - 2.dp.toPx()
         val side = 6.dp.toPx(); val w = size.width - side * 2
         fun X(i: Float) = if (n <= 1) size.width / 2 else side + w * i / (n - 1)
@@ -482,7 +484,7 @@ private fun ThemeChart(series: List<Triple<String, Color, List<Float>>>, cfg: Th
                     for (i in 0 until pts.size - 1) {
                         if (cfg.smooth == 0) lineTo(pts[i + 1].x, pts[i + 1].y) else {
                             val p0 = pts.getOrElse(i - 1) { pts[i] }; val p1 = pts[i]; val p2 = pts[i + 1]; val p3 = pts.getOrElse(i + 2) { p2 }
-                            cubicTo(p1.x + (p2.x - p0.x) / 6, (p1.y + (p2.y - p0.y) / 6).coerceIn(2f, Y(0f)), p2.x - (p3.x - p1.x) / 6, (p2.y - (p3.y - p1.y) / 6).coerceIn(2f, Y(0f)), p2.x, p2.y)
+                            cubicTo(p1.x + (p2.x - p0.x) / 6, (p1.y + (p2.y - p0.y) / 6).coerceIn(2f, maxOf(2f, Y(0f))), p2.x - (p3.x - p1.x) / 6, (p2.y - (p3.y - p1.y) / 6).coerceIn(2f, maxOf(2f, Y(0f))), p2.x, p2.y)
                         }
                     }
                 }
@@ -495,7 +497,7 @@ private fun ThemeChart(series: List<Triple<String, Color, List<Float>>>, cfg: Th
                 if (cfg.peaks && v[pi] > 0) drawCircle(c, 4.dp.toPx(), Offset(X(pi.toFloat()), Y(v[pi])))
                 if (cfg.names && name.isNotEmpty() && v[pi] > 0) {
                     val l = tm.measure(name, TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold))
-                    drawText(l, c, Offset((X(pi.toFloat()) - l.size.width / 2).coerceIn(0f, size.width - l.size.width), (Y(v[pi]) - l.size.height - 3).coerceAtLeast(0f)))
+                    drawText(l, c, Offset((X(pi.toFloat()) - l.size.width / 2).coerceIn(0f, maxOf(0f, size.width - l.size.width)), (Y(v[pi]) - l.size.height - 3).coerceAtLeast(0f)))
                 }
             }
         }

@@ -876,7 +876,7 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
         val spreads = (list.size + per - 1) / per
         // Recomputed together with the pages (first the current chapter, then the whole book, after a font change or
         // rotation), so a page index from the old list is never read against the new one.
-        var spread by remember(list, per) { mutableIntStateOf((list.indexOfPosition(ctl.block, ctl.char) / per).coerceIn(0, spreads - 1)) }
+        var spread by remember(list, per) { mutableIntStateOf((list.indexOfPosition(ctl.block, ctl.char) / per).coerceIn(0, maxOf(0, spreads - 1))) }
         val scope = rememberCoroutineScope()
         val anim = rememberUpdatedState(s.anim)
         var curlTurn by remember { mutableStateOf<(Int) -> Unit>({}) }
@@ -894,8 +894,8 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
         ctl.pageLabel = "стр. ${spread * per + 1} из ${list.size}"
         val nextChapterSpread = chapterPages.firstOrNull { it > spread } ?: spreads
         ctl.pagesToChapter = ((nextChapterSpread - spread) * per).coerceAtLeast(1)
-        ctl.jumpTo = { b, ch -> spread = (list.indexOfPosition(b, ch) / per).coerceIn(0, spreads - 1) }
-        ctl.jumpToSlider = { v -> spread = v.roundToInt().coerceIn(0, spreads - 1) }
+        ctl.jumpTo = { b, ch -> spread = (list.indexOfPosition(b, ch) / per).coerceIn(0, maxOf(0, spreads - 1)) }
+        ctl.jumpToSlider = { v -> spread = v.roundToInt().coerceIn(0, maxOf(0, spreads - 1)) }
         ctl.visibleBlocks = {
             val sl = (0 until per).mapNotNull { list.getOrNull(spread * per + it) }.flatMap { it.slices }
             if (sl.isEmpty()) ctl.block until ctl.block + 1 else sl.minOf { it.block } until sl.maxOf { it.block } + 1
@@ -954,7 +954,7 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
             LaunchedEffect(spread) { if (pager.currentPage != spread && !pager.isScrollInProgress) pager.scrollToPage(spread) }
             ctl.turn = { dir ->
                 scope.launch {
-                    val t = (pager.currentPage + dir).coerceIn(0, spreads - 1)
+                    val t = (pager.currentPage + dir).coerceIn(0, maxOf(0, spreads - 1))
                     if (anim.value == PageAnim.NONE) pager.scrollToPage(t) else pager.animateScrollToPage(t)
                 }
             }

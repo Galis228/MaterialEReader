@@ -125,7 +125,7 @@ private fun ComicPages(entry: BookEntry, comic: ComicArchive, s: ReaderSettings,
     val sx = s.copy(mangaRtl = rtl)
     val setRtl: (Boolean) -> Unit = { r -> rtlChoice = if (r) 2 else 1; scope.launch { library.setRtl(entry.id, rtlChoice) } }
     val next = remember(entry.id) { if (s.comicAutoNext) library.nextInSeries(entry.id) else null }
-    var position by remember { mutableIntStateOf(entry.position.coerceIn(0, count - 1)) }
+    var position by remember { mutableIntStateOf(entry.position.coerceIn(0, maxOf(0, count - 1))) }
 
     SystemBars(uiVisible, dark = true, keepScreenOn = s.keepScreenOn)
 
@@ -161,7 +161,7 @@ private fun ComicPages(entry: BookEntry, comic: ComicArchive, s: ReaderSettings,
                     if (next != null && p == groups.size) { kotlinx.coroutines.delay(900); if (pager.settledPage == groups.size) onOpenBook(next.id) }
                 }
             }
-            fun turn(dir: Int) = scope.launch { pager.animateScrollToPage((pager.currentPage + dir).coerceIn(0, pages - 1)) }
+            fun turn(dir: Int) = scope.launch { pager.animateScrollToPage((pager.currentPage + dir).coerceIn(0, maxOf(0, pages - 1))) }
             fun step(dir: Int) {
                 val n = panelCounts[pager.currentPage] ?: 0
                 if (s.comicView == ComicView.PANELS && !spreads && n > 1) {

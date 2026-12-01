@@ -97,7 +97,7 @@ fun CurlPager(
             val target = if (t.dir > 0) (if (commit) turned else flat) else (if (commit) flat else turned)
             // a critically damped spring picks up the finger's speed, so the release has no visible seam
             t.point.animateTo(target, spring(dampingRatio = 1f, stiffness = 260f, visibilityThreshold = Offset(0.5f, 0.5f)), velocity)
-            if (commit) onCurrentChange((cur + t.dir).coerceIn(0, cnt - 1))
+            if (commit) onCurrentChange((cur + t.dir).coerceIn(0, maxOf(0, cnt - 1)))
             turn = null
         }
 
@@ -112,7 +112,7 @@ fun CurlPager(
                 scope.launch {
                     val end = if (dir > 0) Offset(-w * 1.15f, h) else Offset(w, h)
                     t.point.animateTo(end, tween(560, easing = Emphasized))
-                    onCurrentChange((cur + dir).coerceIn(0, cnt - 1))
+                    onCurrentChange((cur + dir).coerceIn(0, maxOf(0, cnt - 1)))
                     turn = null
                 }
             }

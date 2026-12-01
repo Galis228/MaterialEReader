@@ -109,7 +109,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                 val ai = Ai.get(ctx)
                 val budget = ai.budgetFor(AiTask.ASK)
                 val book = Library.get(ctx).open(bookId)
-                val pos = b.entry.position.coerceIn(0, book.blocks.size - 1)
+                val pos = b.entry.position.coerceIn(0, maxOf(0, book.blocks.size - 1))
                 val recent = withContext(Dispatchers.Default) {
                     val sb = StringBuilder(); var i = pos
                     while (i >= 0 && sb.length < budget / 2) { sb.insert(0, book.blocks[i].text + "\n"); i-- }

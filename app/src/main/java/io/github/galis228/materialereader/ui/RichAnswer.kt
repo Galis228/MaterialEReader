@@ -191,7 +191,7 @@ private fun GraphView(g: RichBlock.Graph) {
             val r = (6 + min(degree[n] ?: 0, 6)).dp.toPx()
             drawCircle(cs.primary, r, p)
             val t = measurer.measure(n.take(20), nameStyle)
-            drawText(t, topLeft = Offset((p.x - t.size.width / 2).coerceIn(0f, size.width - t.size.width), (p.y + r + 2.dp.toPx()).coerceAtMost(size.height - t.size.height)))
+            drawText(t, topLeft = Offset((p.x - t.size.width / 2).coerceIn(0f, maxOf(0f, size.width - t.size.width)), (p.y + r + 2.dp.toPx()).coerceAtMost(size.height - t.size.height)))
         }
     }
     Spacer(Modifier.height(2.dp))
