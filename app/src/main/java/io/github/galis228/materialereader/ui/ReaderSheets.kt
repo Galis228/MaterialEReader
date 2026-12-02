@@ -226,7 +226,7 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
 
 /** The value is applied when the finger lifts, so the book isn't re-laid out on every pixel of the drag. */
 @Composable
-private fun LabeledSlider(label: String, v: Float, range: ClosedFloatingPointRange<Float>, fmt: (Float) -> String, onCommit: (Float) -> Unit) {
+internal fun LabeledSlider(label: String, v: Float, range: ClosedFloatingPointRange<Float>, fmt: (Float) -> String, onCommit: (Float) -> Unit) {
     var local by remember(v) { mutableFloatStateOf(v) }
     Column {
         Row { Text(label, Modifier.weight(1f)); Text(fmt(local), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -235,7 +235,7 @@ private fun LabeledSlider(label: String, v: Float, range: ClosedFloatingPointRan
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -312,14 +312,14 @@ fun TocSheet(
     }
 }
 
-private val TextPalette = listOf(0xFF111111, 0xFF2B2118, 0xFF3E2C1C, 0xFF1F2A44, 0xFF23402B, 0xFF5B1F1F,
+internal val TextPalette = listOf(0xFF111111, 0xFF2B2118, 0xFF3E2C1C, 0xFF1F2A44, 0xFF23402B, 0xFF5B1F1F,
     0xFFE8E4DC, 0xFFB9B4AA, 0xFFF2D9A0, 0xFFA8D3AE, 0xFF9DB4FF, 0xFFFFB3A7)
-private val NotePalette = listOf(0xFF00897B, 0xFF4DD0C0, 0xFF1E88E5, 0xFF8E24AA, 0xFFD81B60, 0xFFE53935, 0xFFF4511E, 0xFF43A047)
-private val BgPalette = listOf(0xFFFFFFFF, 0xFFFBF8F1, 0xFFF4EAD6, 0xFFE9DCC0, 0xFFE4EEDF, 0xFFE3ECF7,
+internal val NotePalette = listOf(0xFF00897B, 0xFF4DD0C0, 0xFF1E88E5, 0xFF8E24AA, 0xFFD81B60, 0xFFE53935, 0xFFF4511E, 0xFF43A047)
+internal val BgPalette = listOf(0xFFFFFFFF, 0xFFFBF8F1, 0xFFF4EAD6, 0xFFE9DCC0, 0xFFE4EEDF, 0xFFE3ECF7,
     0xFF2A2A2E, 0xFF1E2A22, 0xFF1B2233, 0xFF2B2018, 0xFF121212, 0xFF000000)
 
 @Composable
-private fun ColorRow(palette: List<Long>, selected: Long, onPick: (Long) -> Unit) {
+internal fun ColorRow(palette: List<Long>, selected: Long, onPick: (Long) -> Unit) {
     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Box(
@@ -342,7 +342,7 @@ private fun ColorRow(palette: List<Long>, selected: Long, onPick: (Long) -> Unit
 }
 
 @Composable
-private fun FontPicker(s: ReaderSettings, onChange: (ReaderSettings) -> Unit) {
+internal fun FontPicker(s: ReaderSettings, onChange: (ReaderSettings) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
@@ -377,7 +377,7 @@ private fun FontPicker(s: ReaderSettings, onChange: (ReaderSettings) -> Unit) {
 
 /** The screen as a 3×3 grid; tap a cell to choose what a tap there does. */
 @Composable
-private fun TapZonesEditor(zones: List<io.github.galis228.materialereader.data.TapAction>, onChange: (List<io.github.galis228.materialereader.data.TapAction>) -> Unit) {
+internal fun TapZonesEditor(zones: List<io.github.galis228.materialereader.data.TapAction>, onChange: (List<io.github.galis228.materialereader.data.TapAction>) -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Column(
         Modifier.fillMaxWidth(0.62f).aspectRatio(0.62f).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
@@ -415,7 +415,7 @@ private fun TapZonesEditor(zones: List<io.github.galis228.materialereader.data.T
 }
 
 @Composable
-private fun ActionRow(label: String, value: io.github.galis228.materialereader.data.TapAction, onPick: (io.github.galis228.materialereader.data.TapAction) -> Unit) {
+internal fun ActionRow(label: String, value: io.github.galis228.materialereader.data.TapAction, onPick: (io.github.galis228.materialereader.data.TapAction) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
@@ -430,4 +430,4 @@ private fun ActionRow(label: String, value: io.github.galis228.materialereader.d
     }
 }
 
-private fun Float.roundToIntSafe() = kotlin.math.round(this).toInt().coerceIn(0, 23)
+internal fun Float.roundToIntSafe() = kotlin.math.round(this).toInt().coerceIn(0, 23)

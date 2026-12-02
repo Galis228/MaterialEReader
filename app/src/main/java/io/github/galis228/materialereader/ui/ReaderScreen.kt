@@ -85,6 +85,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -245,6 +246,14 @@ private fun BookReader(
     val ctl = remember { ReaderController().apply { block = startBlock.coerceIn(0, (book.blocks.size - 1).coerceAtLeast(0)); char = startChar } }
     var uiVisible by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
+    // the menu inside the book: the shade's tiles and settings, the capsule's card
+    var shadeOpen by remember { mutableStateOf(false) }
+    var shadePane by remember { mutableStateOf<RPane?>(null) }
+    var capCard by remember { mutableStateOf<RPane?>(null) }
+    var capMore by remember { mutableStateOf(false) }
+    LaunchedEffect(uiVisible) { if (!uiVisible) { shadeOpen = false; shadePane = null; capCard = null; capMore = false } }
+    var rootW by remember { mutableFloatStateOf(1f) }
+    var rootH by remember { mutableFloatStateOf(1f) }
     var paragraph by remember { mutableIntStateOf(0) }
     var aiPreset by remember { mutableStateOf<String?>(null) }
     var aiAsk by remember { mutableStateOf<String?>(null) }
@@ -344,11 +353,7 @@ private fun BookReader(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    DisposableEffect(settings.volumeKeys) {
-        VolumeKeys.enabled = settings.volumeKeys
-        onDispose { VolumeKeys.enabled = false }
-    }
-    LaunchedEffect(Unit) { VolumeKeys.events.collect { ctl.turn(it) } }
+
     BackHandler(enabled = sheet != null) { sheet = null }
 
     val hits = remember { BlockHits() }
@@ -436,7 +441,6 @@ private fun BookReader(
             }
         }
     }
-    val onDoubleTap: ((Offset) -> Unit)? = if (settings.doubleTap == TapAction.NONE) null else ({ _ -> act(settings.doubleTap) })
     val slop = with(LocalDensity.current) { 22.dp.toPx() }
     fun openFootnote(block: Int, ref: NoteRef): Boolean {
         val text = book.blocks.getOrNull(block)?.text.orEmpty()
@@ -483,6 +487,72 @@ private fun BookReader(
         openFootnote(h.block, ref)
     }
 
+    // ---- the reading ruler: where it stands, and what moves it ----
+    val rulerCfg = remember(settings.ruler) { RulerCfg.of(settings.ruler) }
+    // where the ruler stands is kept apart from the reading settings: changing those re-lays the whole book
+    val rulerPrefs = remember { ctx.getSharedPreferences("ruler_saved", 0) }
+    var rulerPos by remember { mutableFloatStateOf(rulerPrefs.getFloat("pos", rulerCfg.pos)) }
+    val rulerLineH = with(LocalDensity.current) { (settings.fontSize * settings.lineHeight).sp.toPx() }
+    fun commitRuler(p: Float) {
+        rulerPos = p.coerceIn(.03f, .97f)
+        rulerPrefs.edit().putFloat("pos", rulerPos).apply()
+    }
+    /** The band's centre for the line nearest to [y] (pixels); the lines on screen come from the page's text. */
+    fun rulerAtLine(y: Float): Float? {
+        val cs = lineCenters(hits, rootH); if (cs.isEmpty()) return null
+        val first = y - (rulerCfg.lines - 1) * rulerLineH / 2f
+        val line = cs.minByOrNull { kotlin.math.abs(it - first) } ?: return null
+        return rulerCenter(line, rulerCfg.lines, rulerLineH) / rootH
+    }
+    fun rulerToEdge(top: Boolean) {
+        val cs = lineCenters(hits, rootH); if (cs.isEmpty()) return
+        val line = if (top) cs.first() else cs.getOrElse(cs.size - rulerCfg.lines) { cs.last() }
+        commitRuler(rulerCenter(line, rulerCfg.lines, rulerLineH) / rootH)
+    }
+    /** A volume key with the ruler on: one line on, and the page turns after the last one. False = not the ruler's. */
+    fun rulerVolume(dir: Int): Boolean {
+        if (!rulerCfg.on || !rulerCfg.vol || sheet != null || rootH <= 1f) return false
+        val cs = lineCenters(hits, rootH)
+        val first = rulerPos * rootH - (rulerCfg.lines - 1) * rulerLineH / 2f
+        val next = if (dir > 0) cs.firstOrNull { it > first + 4f } else cs.lastOrNull { it < first - 4f }
+        val fits = next != null && (dir < 0 || rulerCenter(next, rulerCfg.lines, rulerLineH) + rulerLineH * rulerCfg.lines / 2f <= rootH)
+        if (next != null && fits) { commitRuler(rulerCenter(next, rulerCfg.lines, rulerLineH) / rootH); return true }
+        ctl.turn(dir)
+        scope.launch { kotlinx.coroutines.delay(450); rulerToEdge(top = dir > 0) }
+        return true
+    }
+    val volOn = settings.volumeKeys || (rulerCfg.on && rulerCfg.vol)
+    DisposableEffect(volOn) {
+        VolumeKeys.enabled = volOn
+        onDispose { VolumeKeys.enabled = false }
+    }
+    val onVolume = rememberUpdatedState<(Int) -> Unit> { dir -> if (!rulerVolume(dir)) ctl.turn(dir) }
+    LaunchedEffect(Unit) { VolumeKeys.events.collect { onVolume.value(it) } }
+    // a new page: the ruler goes back to its first line
+    val toTop = rememberUpdatedState { if (rulerCfg.on && rulerCfg.top && settings.mode == ReadMode.PAGES) rulerToEdge(top = true) }
+    LaunchedEffect(Unit) { snapshotFlow { ctl.block to ctl.char }.drop(1).collect { kotlinx.coroutines.delay(350); toTop.value() } }
+    // a double tap on a line puts the ruler there; otherwise the double tap does what's set
+    val dblAction = rememberUpdatedState<((Offset) -> Unit)?>(when {
+        rulerCfg.on -> { p -> rulerAtLine(p.y)?.let { commitRuler(it) } }
+        settings.doubleTap == TapAction.NONE -> null
+        else -> { _ -> act(settings.doubleTap) }
+    })
+    val dblStable = remember { { p: Offset -> dblAction.value?.invoke(p); Unit } }
+    val onDoubleTap: ((Offset) -> Unit)? = if (dblAction.value == null) null else dblStable
+    // auto page turning in page mode, at the chosen lines per minute
+    LaunchedEffect(ctl.autoScroll, settings.mode, settings.autoScrollLpm) {
+        if (!ctl.autoScroll || settings.mode != ReadMode.PAGES) return@LaunchedEffect
+        while (ctl.autoScroll) {
+            val lines = (rootH / rulerLineH.coerceAtLeast(1f) * 0.85f).coerceAtLeast(4f)
+            kotlinx.coroutines.delay((lines / settings.autoScrollLpm.coerceAtLeast(1f) * 60_000f).toLong().coerceIn(3_000L, 600_000L))
+            if (!ctl.autoScroll) break
+            val before = ctl.block to ctl.char
+            ctl.turn(1)
+            kotlinx.coroutines.delay(600)
+            if (before == (ctl.block to ctl.char)) ctl.autoScroll = false // the end of the book
+        }
+    }
+
     // Reader brightness (null = follow the system)
     val view = LocalView.current
     DisposableEffect(settings.brightness) {
@@ -498,7 +568,7 @@ private fun BookReader(
 
     var pinchSize by remember { mutableStateOf<Float?>(null) }
     val twoFingerSwipes = settings.twoFingerUp != TapAction.NONE || settings.twoFingerDown != TapAction.NONE
-    Box(Modifier.fillMaxSize().background(colors.bg).twoFingers(
+    Box(Modifier.fillMaxSize().background(colors.bg).onSizeChanged { rootW = it.width.toFloat().coerceAtLeast(1f); rootH = it.height.toFloat().coerceAtLeast(1f) }.twoFingers(
         swipes = twoFingerSwipes,
         onPinch = { r -> pinchSize = (settings.fontSize * r).coerceIn(12f, 40f) },
         onPinchEnd = { r -> pinchSize = null; onSettings(settings.copy(fontSize = (settings.fontSize * r).roundToInt().toFloat().coerceIn(12f, 40f))) },
@@ -599,10 +669,13 @@ private fun BookReader(
         }
         BackHandler(enabled = pageSel != null) { pageSel = null }
         // reading ruler over the text, under the panels
-        val ruler = remember(settings.ruler) { RulerCfg.of(settings.ruler) }
-        if (ruler.on && sheet == null) {
-            val lh = with(LocalDensity.current) { (settings.fontSize * settings.lineHeight).sp.toPx() }
-            ReadingRulerOverlay(ruler, lh, colors.isDark, { p -> onSettings(settings.copy(ruler = ruler.copy(pos = p).json())) })
+        if (rulerCfg.on && sheet == null) {
+            ReadingRulerOverlay(rulerCfg, rulerLineH, colors.isDark, rulerPos,
+                onPos = { rulerPos = it },
+                onCommit = { p -> commitRuler(rulerAtLine(p * rootH) ?: p) },
+                onTap = { p -> if (!tapAt(p)) onTap(Offset(p.x / rootW, p.y / rootH)) },
+                onLongPress = { p -> onLongPress(p) },
+                onSwipe = { d -> if (settings.mode == ReadMode.PAGES) ctl.turn(d) })
         }
         // the note opens as a bubble next to its mark (below it, or above when the mark is low on the screen)
         val fBox = footnoteBox
@@ -634,34 +707,78 @@ private fun BookReader(
         }
 
         val marked = bookmarks.any { it.block == ctl.block && abs(it.charPos - ctl.char) < 400 }
+        val menuActs = MenuActs(
+            autoOn = ctl.autoScroll, onAuto = { if (ctl.autoScroll) ctl.autoScroll = false else { uiVisible = false; ctl.autoScroll = true } },
+            sleepOn = bedtimeEnd != null, onSleep = {
+                uiVisible = false
+                bedtimeEnd = if (bedtimeEnd != null) null else System.currentTimeMillis() + settings.bedtimeMinutes * 60_000L
+            },
+            perBook = perBook, onPerBook = onPerBook,
+        )
+        if (settings.simpleMode) {
         AnimatedVisibility(uiVisible, Modifier.align(Alignment.TopCenter), enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
-            TopPanel(
-                book.title, book.chapters.getOrNull(chapterIndex)?.title.orEmpty(), colors, marked, onBack, simple = settings.simpleMode,
-                onSearch = { uiVisible = false; sheet = Sheet.SEARCH },
-                onBookmark = { toggleBookmark() },
-            )
-        }
-        AnimatedVisibility(uiVisible, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            val nextStart = book.chapters.getOrNull(chapterIndex + 1)?.startBlock ?: book.blocks.size
-            val leftWords = wordsBefore[nextStart] - wordsBefore[ctl.block.coerceIn(0, book.blocks.size)]
-            BottomPanel(
-                book, ctl, colors, minutesLeft = (leftWords.toFloat() / wpm).roundToInt(), personal = calibrated,
-                onText = { sheet = Sheet.TEXT; uiVisible = false }, onToc = { sheet = Sheet.TOC },
-                onAi = { aiPreset = null; aiAsk = null; sheet = Sheet.AI },
-                simple = settings.simpleMode,
-                bedtimeOn = bedtimeEnd != null,
-                canBack = backStack.isNotEmpty(), canForward = fwdStack.isNotEmpty(),
-                onHistBack = { goBack() }, onHistForward = { goForward() },
-                onBeforeSlider = { backStack.add(ctl.block to ctl.char); fwdStack.clear() },
-                hideTotal = settings.noSpoilers,
-                onBedtime = {
-                    uiVisible = false
-                    bedtimeEnd = if (bedtimeEnd != null) null else System.currentTimeMillis() + settings.bedtimeMinutes * 60_000L
-                },
-                onAutoScroll = if (settings.mode == ReadMode.SCROLL) ({ uiVisible = false; ctl.autoScroll = true }) else null,
-                onFont = { d -> onSettings(settings.copy(fontSize = (settings.fontSize + d).coerceIn(14f, 40f))) },
-                onToggleNight = { onSettings(settings.copy(theme = if (colors.isDark) ReaderTheme.PAPER else ReaderTheme.NIGHT)) },
-            )
+                TopPanel(
+                    book.title, book.chapters.getOrNull(chapterIndex)?.title.orEmpty(), colors, marked, onBack, simple = settings.simpleMode,
+                    onSearch = { uiVisible = false; sheet = Sheet.SEARCH },
+                    onBookmark = { toggleBookmark() },
+                )
+            }
+            AnimatedVisibility(uiVisible, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                val nextStart = book.chapters.getOrNull(chapterIndex + 1)?.startBlock ?: book.blocks.size
+                val leftWords = wordsBefore[nextStart] - wordsBefore[ctl.block.coerceIn(0, book.blocks.size)]
+                BottomPanel(
+                    book, ctl, colors, minutesLeft = (leftWords.toFloat() / wpm).roundToInt(), personal = calibrated,
+                    onText = { sheet = Sheet.TEXT; uiVisible = false }, onToc = { sheet = Sheet.TOC },
+                    onAi = { aiPreset = null; aiAsk = null; sheet = Sheet.AI },
+                    simple = settings.simpleMode,
+                    bedtimeOn = bedtimeEnd != null,
+                    canBack = backStack.isNotEmpty(), canForward = fwdStack.isNotEmpty(),
+                    onHistBack = { goBack() }, onHistForward = { goForward() },
+                    onBeforeSlider = { backStack.add(ctl.block to ctl.char); fwdStack.clear() },
+                    hideTotal = settings.noSpoilers,
+                    onBedtime = {
+                        uiVisible = false
+                        bedtimeEnd = if (bedtimeEnd != null) null else System.currentTimeMillis() + settings.bedtimeMinutes * 60_000L
+                    },
+                    onAutoScroll = if (settings.mode == ReadMode.SCROLL) ({ uiVisible = false; ctl.autoScroll = true }) else null,
+                    onFont = { d -> onSettings(settings.copy(fontSize = (settings.fontSize + d).coerceIn(14f, 40f))) },
+                    onToggleNight = { onSettings(settings.copy(theme = if (colors.isDark) ReaderTheme.PAPER else ReaderTheme.NIGHT)) },
+                )
+            }
+        } else {
+            // the shade at the top and the floating capsule at the bottom
+            AnimatedVisibility(uiVisible, Modifier.align(Alignment.TopCenter), enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+                val nextStart = book.chapters.getOrNull(chapterIndex + 1)?.startBlock ?: book.blocks.size
+                val leftWords = wordsBefore[nextStart] - wordsBefore[ctl.block.coerceIn(0, book.blocks.size)]
+                val mins = (leftWords.toFloat() / wpm).roundToInt()
+                val chap = book.chapters.getOrNull(chapterIndex)?.title.orEmpty()
+                val info = listOfNotNull(chap.takeIf { it.isNotBlank() },
+                    "до конца главы " + (ctl.pagesToChapter?.let { "$it стр. · " } ?: "") + formatMinutes(mins) + if (calibrated) " (твой темп)" else "").joinToString(" · ")
+                ReaderMenuTheme(colors.isDark) {
+                    ReaderShade(
+                        book.title, info, marked, settings, onSettings, ctl, settings.noSpoilers, menuActs,
+                        canBack = backStack.isNotEmpty(), canForward = fwdStack.isNotEmpty(),
+                        onHistBack = { goBack() }, onHistForward = { goForward() },
+                        onBeforeSlider = { backStack.add(ctl.block to ctl.char); fwdStack.clear() },
+                        expanded = shadeOpen, onExpanded = { shadeOpen = it; if (it) { capCard = null; capMore = false } },
+                        pane = shadePane, onPane = { shadePane = it; if (it != null) { capCard = null; capMore = false } },
+                        onBack = onBack, onSearch = { uiVisible = false; sheet = Sheet.SEARCH }, onBookmark = { toggleBookmark() },
+                    )
+                }
+            }
+            AnimatedVisibility(uiVisible, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                ReaderMenuTheme(colors.isDark) {
+                    ReaderCapsule(
+                        settings, onSettings, menuActs, colors.isDark,
+                        card = capCard, onCard = { capCard = it; if (it != null) { shadePane = null; shadeOpen = false } },
+                        more = capMore, onMore = { capMore = it; if (it) { shadePane = null; shadeOpen = false } },
+                        onToc = { sheet = Sheet.TOC },
+                        onAi = { aiPreset = null; aiAsk = null; sheet = Sheet.AI },
+                        onSearch = { uiVisible = false; sheet = Sheet.SEARCH },
+                        onNight = { onSettings(settings.copy(theme = if (colors.isDark) ReaderTheme.PAPER else ReaderTheme.NIGHT)) },
+                    )
+                }
+            }
         }
     }
 
@@ -798,7 +915,7 @@ private fun ScrollContent(
         val w = constraints.maxWidth.toFloat()
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress(it) }, onDoubleTap = dbl) { if (!tapAt(it)) onTap(Offset(it.x / w, it.y / size.height)) } },
+            modifier = Modifier.fillMaxSize().pointerInput(dbl != null) { detectTapGestures(onLongPress = { onLongPress(it) }, onDoubleTap = dbl) { if (!tapAt(it)) onTap(Offset(it.x / w, it.y / size.height)) } },
             contentPadding = PaddingValues(
                 start = s.margin.dp, end = s.margin.dp,
                 top = bars.calculateTopPadding() + 28.dp, bottom = bars.calculateBottomPadding() + 120.dp,
@@ -1024,7 +1141,7 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
             }
             HorizontalPager(
                 state = pager,
-                modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress(it) }, onDoubleTap = dbl) { if (!tapAt(it)) onTap(Offset(it.x / w, it.y / size.height)) } },
+                modifier = Modifier.fillMaxSize().pointerInput(dbl != null) { detectTapGestures(onLongPress = { onLongPress(it) }, onDoubleTap = dbl) { if (!tapAt(it)) onTap(Offset(it.x / w, it.y / size.height)) } },
                 beyondViewportPageCount = 1,
             ) { sp ->
                 Box(Modifier.fillMaxSize().pageTransition(pager, sp, s.anim)) { spreadView(sp) }

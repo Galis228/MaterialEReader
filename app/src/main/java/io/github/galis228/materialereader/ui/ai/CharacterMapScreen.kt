@@ -70,7 +70,8 @@ internal val REL_TYPES = linkedMapOf(
 fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (Int) -> Unit, onOpenTool: (String, String?) -> Unit) {
     val bc = rememberBookCtx(bookId)
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    ToolScaffold("Персонажи", bc?.let { "«${it.entry.title}» · ${it.intel.people.size} перс." } ?: "", "tool-map", onBack) {
+    val look = rememberLook("map")
+    ToolScaffold("Персонажи", bc?.let { "«${it.entry.title}» · ${it.intel.people.size} перс." } ?: "", "tool-map", onBack, actions = { LookButton("map", bookId) }) {
         if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         if (intel.people.isEmpty()) { IntelEmpty(bookId, "Карта появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
@@ -79,7 +80,17 @@ fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpe
         var center by rememberSaveable(bookId) { mutableStateOf(focus?.let { intel.person(it)?.name } ?: intel.people.values.maxByOrNull { it.mentions }!!.name) }
         LaunchedEffect(focus) { focus?.let { f -> intel.person(f)?.let { center = it.name; tab = 0 } } }
         var full by rememberSaveable { mutableStateOf(false) }
-        val body: @Composable ColumnScope.() -> Unit = {
+        val body: @Composable ColumnScope.() -> Unit = if (look > 0) ({
+            // «Досье», «Стороны», «Действующие лица»: the moment and the search stay, the rest is the look's own
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                MomentChip(intel, t, { t = it }, Modifier.weight(1f))
+                PersonSearch(intel, t) { center = it }
+                IconButton(onClick = { full = !full }) { Icon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Свернуть" else "Во весь экран") }
+            }
+            Box(Modifier.weight(1f)) {
+                PeopleLookBody(look, bookId, intel, t, center, { n -> center = n }, onOpenAt, onOpenTool)
+            }
+        }) else ({
             PrimaryTabRow(selectedTabIndex = tab) {
                 listOf("Связи", if (intel.groupsMode) "Группы" else "Семьи", "Список").forEachIndexed { i, s -> Tab(tab == i, { tab = i }, text = { Text(s) }) }
             }
@@ -94,11 +105,18 @@ fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpe
                 1 -> FamiliesView(bookId, intel, t, goFocus)
                 else -> PeopleList(bookId, intel, t, goFocus)
             }
-        }
+        })
         if (full) androidx.compose.ui.window.Dialog({ full = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { Column(Modifier.fillMaxSize().systemBarsPadding()) { body() } }
         } else body()
     }
+}
+
+/** «Связи» drawn for the look previews. */
+@Composable
+internal fun FocusPreview(bookId: String, intel: Intel, t: Int, onOpenAt: (Int) -> Unit) {
+    val c = remember(intel, t) { mainHero(intel, t)?.name ?: "" }
+    Column(Modifier.fillMaxSize()) { FocusView(bookId, intel, t, c, {}, onOpenAt) }
 }
 
 /** A magnifier that finds a hero by any of their names and puts them in the middle. */

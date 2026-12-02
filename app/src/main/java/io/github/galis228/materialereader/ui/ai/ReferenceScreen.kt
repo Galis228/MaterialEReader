@@ -40,7 +40,9 @@ fun ReferenceScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<String?>(focus) }
     var adding by remember { mutableStateOf(false) }
+    val look = rememberLook("ref")
     ToolScaffold("Справочник", bc?.let { "«${it.entry.title}» · ${it.intel.entries.size} статей" } ?: "", "tool-ref", onBack, actions = {
+        LookButton("ref", bookId)
         IconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, "Своя статья") }
     }) {
         if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
@@ -57,7 +59,7 @@ fun ReferenceScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt
                 FilterChip(section == k, { section = if (section == k) null else k }, label = { Text("${v.first} ${counts[k]}") }, leadingIcon = { Icon(v.second, null, Modifier.size(16.dp)) })
             }
         }
-        Row(Modifier.padding(horizontal = 16.dp)) {
+        if (look == 0) Row(Modifier.padding(horizontal = 16.dp)) {
             listOf("По алфавиту", "По частоте", "По появлению").forEachIndexed { i, l ->
                 TextButton(onClick = { sort = i }) { Text(l, fontWeight = if (sort == i) FontWeight.Bold else FontWeight.Normal) }
             }
@@ -65,7 +67,8 @@ fun ReferenceScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt
         val list = intel.entries.values.filter { section == null || it.section == section }
             .filter { e -> q.isBlank() || (listOf(e.name, e.def) + e.aliases).any { it.contains(q, true) } }
             .let { l -> when (sort) { 1 -> l.sortedByDescending { it.mentions }; 2 -> l.sortedBy { it.first }; else -> l.sortedBy { it.name.lowercase() } } }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (look > 0) Box(Modifier.weight(1f)) { ReferenceLookBody(look, intel, list, focus, { open = it }, onOpenAt, onOpenTool) }
+        else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var letter = ""
             list.forEach { e ->
                 val l = e.name.take(1).uppercase()

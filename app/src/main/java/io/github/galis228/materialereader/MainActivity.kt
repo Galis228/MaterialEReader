@@ -92,7 +92,8 @@ class MainActivity : ComponentActivity() {
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
                 ) { _ ->
                 androidx.compose.animation.SharedTransitionLayout {
-                CompositionLocalProvider(io.github.galis228.materialereader.ui.ai.LocalShared provides this) {
+                CompositionLocalProvider(io.github.galis228.materialereader.ui.ai.LocalShared provides this,
+                    io.github.galis228.materialereader.ui.ai.LocalOpenLooks provides { id -> nav.navigate("ailooks" + (id?.let { "?id=" + Uri.encode(it) } ?: "")) }) {
                 NavHost(
                     nav, startDestination = "library",
                     // between tabs: fade through; deeper screens: Material 3 shared axis
@@ -148,7 +149,7 @@ class MainActivity : ComponentActivity() {
                                 "ref" -> io.github.galis228.materialereader.ui.ai.ReferenceScreen(id, f, back, at, open)
                                 "places" -> io.github.galis228.materialereader.ui.ai.PlacesScreen(id, f, back, at, open)
                                 "themes" -> io.github.galis228.materialereader.ui.ai.ThemesScreen(id, back, at, open)
-                                "plot" -> io.github.galis228.materialereader.ui.ai.PlotScreen(id, back)
+                                "plot" -> io.github.galis228.materialereader.ui.ai.PlotScreen(id, back, at)
                                 "similar" -> io.github.galis228.materialereader.ui.ai.SimilarScreen(id, back) { q -> nav.navigate("catalog?q=" + Uri.encode(q)) }
                                 "page" -> {
                                     val pos = remember(id) { library.entry(id)?.position ?: 0 }
@@ -161,6 +162,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     composable("models") { Anim { io.github.galis228.materialereader.ui.ai.ModelsScreen(onBack = { nav.popBackStack() }) } }
+                    composable("ailooks?id={id}", arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                        io.github.galis228.materialereader.ui.ai.AiLooksScreen(e.arguments?.getString("id"), onBack = { nav.popBackStack() })
+                    }
                     composable(
                         "reader/{id}?b={b}&c={c}",
                         arguments = listOf(

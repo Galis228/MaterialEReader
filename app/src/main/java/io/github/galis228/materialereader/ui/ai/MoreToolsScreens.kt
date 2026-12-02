@@ -96,14 +96,15 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
     var sel by remember { mutableStateOf(focus) }
     var fix by remember { mutableStateOf<String?>(null) }
     var styleKey by remember { mutableStateOf(prefs.getString("mapstyle_$bookId", "") ?: "") }
-    ToolScaffold("Карта мест", bc?.let { "«${it.entry.title}» · ${it.intel.places.size} мест" } ?: "", "tool-places", onBack) {
+    val look = rememberLook("places")
+    ToolScaffold("Карта мест", bc?.let { "«${it.entry.title}» · ${it.intel.places.size} мест" } ?: "", "tool-places", onBack, actions = { LookButton("places", bookId) }) {
         if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         if (intel.places.isEmpty()) { IntelEmpty(bookId, "Места появятся, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         IntelProgressBar(bookId)
         val st = MAP_STYLES.firstOrNull { it.key == styleKey.ifBlank { intel.setting } } ?: MAP_STYLES[0]
         val heroes = remember(intel) { intel.places.values.flatMap { it.people }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key } }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (look == 0) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(st.label + if (styleKey.isBlank() && intel.setting.isNotBlank()) " · стиль подобрал ИИ" else "", Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             var menu by remember { mutableStateOf(false) }
@@ -120,6 +121,12 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
         LazyRow(contentPadding = PaddingValues(16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { FilterChip(hero == null, { hero = null }, label = { Text("Все места") }) }
             items(heroes) { h -> FilterChip(hero == h, { hero = if (hero == h) null else h }, label = { Text("Путь: ${h.substringBefore(' ')}") }, leadingIcon = { Avatar(h, groupColor(intel.people[h]?.group ?: ""), 18) }) }
+        }
+        if (look > 0) {
+            Box(Modifier.weight(1f).padding(top = 6.dp)) { PlacesLookBody(look, intel, hero) { open = it } }
+            fix?.let { n -> PlaceFixSheet(bookId, intel, n) { fix = null } }
+            open?.let { n -> intel.place(n)?.let { p -> PlaceSheet(intel, p, onOpenAt, onOpenTool) { open = null } } }
+            return@ToolScaffold
         }
         val places = remember(intel) { intel.places.values.sortedBy { it.units.minOrNull() ?: 0 } }
         val route = remember(hero, places) { hero?.let { h -> places.filter { h in it.people }.map { it.name } } }
@@ -303,7 +310,8 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
     var cfgOpen by remember { mutableStateOf(false) }
     var focus by remember { mutableStateOf<String?>(null) }
     var chartOpen by rememberSaveable { mutableStateOf(true) }
-    ToolScaffold("Темы и мотивы", bc?.let { "«${it.entry.title}»" } ?: "", "tool-themes", onBack) {
+    val look = rememberLook("themes")
+    ToolScaffold("Темы и мотивы", bc?.let { "«${it.entry.title}»" } ?: "", "tool-themes", onBack, actions = { LookButton("themes", bookId) }) {
         if (bc == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         val intel = bc.intel
         if (intel.themes.isEmpty()) { IntelEmpty(bookId, "Темы проявятся, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
@@ -323,6 +331,11 @@ fun ThemesScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, on
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp, 6.dp)) {
             SegmentedButton(!motifs, { motifs = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Темы") }
             SegmentedButton(motifs, { motifs = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Образы-мотивы") }
+        }
+        if (look > 0) {
+            Box(Modifier.weight(1f)) { ThemesLookBody(look, intel, last, { open = it }, motifs) }
+            open?.let { n -> intel.themes[n]?.let { t -> ThemeSheet(intel, t, onOpenAt, onOpenTool) { open = null } } }
+            return@ToolScaffold
         }
         if (picked.isNotEmpty()) Surface(Modifier.fillMaxWidth().padding(16.dp, 4.dp), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column(Modifier.padding(14.dp, 10.dp)) {
@@ -616,7 +629,7 @@ private fun JSONArray?.objs() = if (this == null) emptyList() else (0 until leng
 // ============================ Plot poster ============================
 
 @Composable
-fun PlotScreen(bookId: String, onBack: () -> Unit) {
+fun PlotScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val bc = rememberBookCtx(bookId)
@@ -628,12 +641,15 @@ fun PlotScreen(bookId: String, onBack: () -> Unit) {
                 "JSON: {\"logline\":\"суть в одном предложении\",\"acts\":[{\"t\":\"название акта, 1–3 слова\",\"d\":\"что в нём, одна фраза\"}] (3–5 актов),\"stakes\":\"что на кону\",\"question\":\"главный открытый вопрос\",\"mood\":\"настроение книги, 2–3 слова\"}"
     }, bc?.intel)
     val layer = rememberGraphicsLayer()
+    val look = rememberLook("plot")
     ToolScaffold("Сюжет одним экраном", bc?.entry?.title ?: "", "tool-plot", onBack, actions = {
-        IconButton(onClick = st.make, enabled = !st.busy) { Icon(Icons.Rounded.Refresh, "Обновить") }
-        IconButton(enabled = st.json != null, onClick = { scope.launch { val ok = runCatching { saveImage(ctx, layer.toImageBitmap().asAndroidBitmap(), "syuzhet") }.isSuccess; toast(ctx, if (ok) "Постер сохранён в «Изображения»" else "Не удалось сохранить") } }) { Icon(Icons.Rounded.Download, "Сохранить картинкой") }
+        LookButton("plot", bookId)
+        if (look == 0) IconButton(onClick = st.make, enabled = !st.busy) { Icon(Icons.Rounded.Refresh, "Обновить") }
+        if (look == 0) IconButton(enabled = st.json != null, onClick = { scope.launch { val ok = runCatching { saveImage(ctx, layer.toImageBitmap().asAndroidBitmap(), "syuzhet") }.isSuccess; toast(ctx, if (ok) "Постер сохранён в «Изображения»" else "Не удалось сохранить") } }) { Icon(Icons.Rounded.Download, "Сохранить картинкой") }
     }) {
         if (bc == null || !st.loaded) { Box(Modifier.fillMaxSize(), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }; return@ToolScaffold }
         if (bc.intel.recaps.isEmpty()) { IntelEmpty(bookId, "Постер соберётся из пересказов — сначала ИИ должен прочитать книгу до твоего места."); return@ToolScaffold }
+        if (look > 0) { PlotLookBody(look, bc.intel, onOpenAt); return@ToolScaffold }
         val o = st.json
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -683,10 +699,12 @@ fun SimilarScreen(bookId: String, onBack: () -> Unit, onFind: (String) -> Unit) 
         val ask = when (mood) { "lighter" -> "похожие, но легче и короче"; "deeper" -> "похожие, но глубже и сложнее"; "classic" -> "классика, вышедшая из общественного достояния"; else -> "самые похожие по настроению и темам" }
         "Ты подбираешь книги читателю. Только реально существующие книги. Отвечай одним JSON без markdown." to
             "Сейчас читаю: «${bc?.entry?.title}», ${bc?.entry?.author}. Темы: $themes.\nНужно: $ask.\n" +
-            "JSON: {\"books\":[{\"t\":\"название\",\"a\":\"автор\",\"why\":\"чем похожа, одна фраза\"}]} — 6 книг, не этого автора."
+            "JSON: {\"books\":[{\"t\":\"название\",\"a\":\"автор\",\"why\":\"чем похожа, одна фраза\",\"share\":[\"что общего, 1–3 слова\"] (2–4 пункта),\"match\":число 0–100 — насколько похожа}]} — 6 книг, не этого автора."
     }, bc?.intel)
     LaunchedEffect(st.loaded, mood) { if (st.loaded && st.json == null && !st.busy && bc != null) st.make() }
+    val look = rememberLook("similar")
     ToolScaffold("Похожие книги", bc?.entry?.title ?: "", "tool-similar", onBack, actions = {
+        LookButton("similar", bookId)
         IconButton(onClick = st.make, enabled = !st.busy) { Icon(Icons.Rounded.Refresh, "Другие") }
     }) {
         LazyRow(contentPadding = PaddingValues(16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -694,6 +712,14 @@ fun SimilarScreen(bookId: String, onBack: () -> Unit, onFind: (String) -> Unit) 
         }
         st.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         if (st.busy && st.json == null) Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
+        val books = st.json?.optJSONArray("books").objs()
+        fun wishId(b: JSONObject) = "ai:" + (b.optString("t") + "|" + b.optString("a")).lowercase()
+        if (look > 0) {
+            SimilarLookBody(look, books, { b -> wishes.any { it.id == wishId(b) } }, { b -> onFind("${b.optString("t")} ${b.optString("a")}".trim()) }) { b ->
+                val w = Wishlist.get(ctx); if (wishes.any { it.id == wishId(b) }) w.remove(wishId(b)) else w.addByName(b.optString("t"), b.optString("a"), b.optString("why"))
+            }
+            return@ToolScaffold
+        }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(st.json?.optJSONArray("books").objs(), key = { it.optString("t") + it.optString("a") }) { b ->
                 val t = b.optString("t"); val a = b.optString("a")

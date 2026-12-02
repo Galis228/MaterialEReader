@@ -124,7 +124,7 @@ fun CurlPager(
 
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress(it) }, onDoubleTap = dbl) { if (!tapAt(it)) onTap(Offset(it.x / w, it.y / h)) } }
+                .pointerInput(dbl != null) { detectTapGestures(onLongPress = { onLongPress(it) }, onDoubleTap = dbl) { if (!tapAt(it)) onTap(Offset(it.x / w, it.y / h)) } }
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = { o ->

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,37 +50,83 @@ enum class RulerStyle(val title: String) {
 data class RulerCfg(
     val on: Boolean = false, val style: RulerStyle = RulerStyle.BAR, val lines: Int = 1, val color: Long = 0xFFB7E37A,
     val dim: Float = 0.35f, val radius: Int = 8, val border: Int = 2, val pos: Float = 0.42f,
+    /** Volume keys move the ruler a line at a time (and turn the page at its end). */
+    val vol: Boolean = true,
+    /** On a new page the ruler goes back to the first line. */
+    val top: Boolean = true,
 ) {
     fun json(): String = JSONObject().put("on", on).put("st", style.name).put("ln", lines).put("c", color).put("dim", dim.toDouble())
-        .put("r", radius).put("b", border).put("pos", pos.toDouble()).toString()
+        .put("r", radius).put("b", border).put("pos", pos.toDouble()).put("v", vol).put("t", top).toString()
     companion object {
         fun of(s: String): RulerCfg = runCatching {
             val o = JSONObject(s)
-            RulerCfg(o.optBoolean("on"), runCatching { RulerStyle.valueOf(o.getString("st")) }.getOrDefault(RulerStyle.BAR), o.optInt("ln", 1).coerceIn(1, 3),
-                o.optLong("c", 0xFFB7E37A), o.optDouble("dim", .35).toFloat(), o.optInt("r", 8), o.optInt("b", 2), o.optDouble("pos", .42).toFloat())
+            RulerCfg(o.optBoolean("on"), runCatching { RulerStyle.valueOf(o.getString("st")) }.getOrDefault(RulerStyle.BAR), o.optInt("ln", 1).coerceIn(1, 5),
+                o.optLong("c", 0xFFB7E37A), o.optDouble("dim", .35).toFloat(), o.optInt("r", 8), o.optInt("b", 2), o.optDouble("pos", .42).toFloat(),
+                o.optBoolean("v", true), o.optBoolean("t", true))
         }.getOrDefault(RulerCfg())
         val COLORS = listOf(0xFFB7E37A, 0xFFFFE07A, 0xFF8FD3FF, 0xFFFFA8C5, 0xFFC8A8FF, 0xFFFFB46B, 0xFFFFFFFF, 0xFF5ED3B6)
     }
 }
 
-/** The ruler over the page: a window over [lines] lines, the rest dimmed; dragged up and down by the grip on the right edge. */
+/**
+ * The ruler over the page: a window over [lines] lines, the rest dimmed. It moves by dragging the band itself
+ * (or the grip on the right edge); a tap or a long press on the band goes on to the page, a sideways swipe turns it.
+ * [pos] is the band's centre as a fraction of the height; [onPos] follows the finger, [onCommit] gets the final place.
+ */
 @Composable
-fun ReadingRulerOverlay(cfg: RulerCfg, lineHeightPx: Float, dark: Boolean, onMove: (Float) -> Unit, modifier: Modifier = Modifier) {
+fun ReadingRulerOverlay(
+    cfg: RulerCfg, lineHeightPx: Float, dark: Boolean, pos: Float,
+    onPos: (Float) -> Unit, onCommit: (Float) -> Unit,
+    onTap: (Offset) -> Unit = {}, onLongPress: (Offset) -> Unit = {}, onSwipe: (Int) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     var h by remember { mutableIntStateOf(0) }
-    var pos by remember(cfg.pos) { mutableFloatStateOf(cfg.pos) }
+    val cur by rememberUpdatedState(pos)
+    // the gesture handlers live long; they always call the latest callbacks
+    val onPos by rememberUpdatedState(onPos)
+    val onCommit by rememberUpdatedState(onCommit)
+    val onTap by rememberUpdatedState(onTap)
+    val onLongPress by rememberUpdatedState(onLongPress)
+    val onSwipe by rememberUpdatedState(onSwipe)
     val tm = rememberTextMeasurer()
     val density = LocalDensity.current
+    val swipeMin = with(density) { 56.dp.toPx() }
+    val pad = with(density) { 10.dp.toPx() }
     Box(modifier.fillMaxSize().onSizeChanged { h = it.height }) {
-        // only drawing here: taps and swipes go to the page underneath
         Canvas(Modifier.fillMaxSize()) { drawRuler(cfg, pos, lineHeightPx, dark, tm) }
         if (h > 0) {
             val bandH = lineHeightPx * cfg.lines
-            val y = (pos * h - bandH / 2).roundToInt()
-            Box(Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (y + bandH / 2 - with(density) { 22.dp.toPx() }).roundToInt()) }
+            val top = (pos * h - bandH / 2).coerceIn(0f, (h - bandH).coerceAtLeast(0f)) - pad
+            // the band itself: drag it up and down; taps and long presses pass to the page under it
+            Box(Modifier.fillMaxWidth().padding(end = 24.dp).height(with(density) { (bandH + 2 * pad).toDp() })
+                .offset { IntOffset(0, top.roundToInt()) }
+                .pointerInput(h) {
+                    detectTapGestures(
+                        onTap = { onTap(it + Offset(0f, (cur * h - bandH / 2).coerceIn(0f, (h - bandH).coerceAtLeast(0f)) - pad)) },
+                        onLongPress = { onLongPress(it + Offset(0f, (cur * h - bandH / 2).coerceIn(0f, (h - bandH).coerceAtLeast(0f)) - pad)) },
+                    )
+                }
+                .pointerInput(h) {
+                    var acc = Offset.Zero; var mode = 0 // 1 = moving the ruler, 2 = a sideways swipe
+                    detectDragGestures(
+                        onDragStart = { acc = Offset.Zero; mode = 0 },
+                        onDragEnd = {
+                            if (mode == 1) onCommit(cur)
+                            if (mode == 2 && kotlin.math.abs(acc.x) > swipeMin) onSwipe(if (acc.x < 0) 1 else -1)
+                        },
+                        onDragCancel = { if (mode == 1) onCommit(cur) },
+                    ) { ch, d ->
+                        ch.consume(); acc += d
+                        if (mode == 0) mode = if (kotlin.math.abs(acc.y) >= kotlin.math.abs(acc.x)) 1 else 2
+                        if (mode == 1) onPos((cur + d.y / h).coerceIn(.03f, .97f))
+                    }
+                })
+            // the grip on the right edge
+            Box(Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (top + pad + bandH / 2 - with(density) { 22.dp.toPx() }).roundToInt()) }
                 .size(22.dp, 44.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
                 .background(Color(cfg.color).copy(alpha = .85f))
                 .pointerInput(h) {
-                    detectDragGestures(onDragEnd = { onMove(pos) }) { ch, d -> ch.consume(); pos = (pos + d.y / h).coerceIn(.05f, .95f) }
+                    detectDragGestures(onDragEnd = { onCommit(cur) }, onDragCancel = { onCommit(cur) }) { ch, d -> ch.consume(); onPos((cur + d.y / h).coerceIn(.03f, .97f)) }
                 }) {
                 Column(Modifier.align(Alignment.Center), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     repeat(3) { Box(Modifier.size(10.dp, 2.dp).background(Color.Black.copy(alpha = .35f), CircleShape)) }
@@ -88,6 +135,26 @@ fun ReadingRulerOverlay(cfg: RulerCfg, lineHeightPx: Float, dark: Boolean, onMov
         }
     }
 }
+
+/** Centres of the text lines on the screen, top to bottom (in the page's coordinates). */
+fun lineCenters(hits: BlockHits, height: Float): List<Float> {
+    val out = ArrayList<Float>()
+    for (hit in hits.visible()) {
+        val l = hit.layout ?: continue
+        for (i in 0 until l.lineCount) {
+            val y = hit.rect.top + (l.getLineTop(i) + l.getLineBottom(i)) / 2f
+            if (y > 0f && y < height) out.add(y)
+        }
+    }
+    out.sort()
+    // one centre per line even when two pieces overlap
+    val res = ArrayList<Float>()
+    for (y in out) if (res.isEmpty() || y - res.last() > 4f) res.add(y)
+    return res
+}
+
+/** Where the band's centre goes to cover [lines] lines starting at the line whose centre is [first]. */
+fun rulerCenter(first: Float, lines: Int, lineH: Float) = first + (lines - 1) * lineH / 2f
 
 private fun DrawScope.drawRuler(cfg: RulerCfg, pos: Float, lineH: Float, dark: Boolean, tm: androidx.compose.ui.text.TextMeasurer) {
     val c = Color(cfg.color)
@@ -162,10 +229,10 @@ fun RulerEditor(cfg: RulerCfg, dark: Boolean, onChange: (RulerCfg) -> Unit) {
     val prefs = remember { ctx.getSharedPreferences("ruler_saved", 0) }
     var saved by remember { mutableStateOf(runCatching { JSONArray(prefs.getString("list", "[]")).let { a -> (0 until a.length()).map { RulerCfg.of(a.getString(it)) } } }.getOrDefault(emptyList())) }
     val tm = rememberTextMeasurer()
-    val sample = "Он поднялся на колокольню и встречал восход солнца. А площадь постепенно заполнялась горожанами всех сословий. К собору шли пары и целые семьи."
+    val sample = "Он поднялся на колокольню и встречал восход солнца. А площадь постепенно заполнялась горожанами всех сословий. К собору шли пары и целые семьи. Торговцы раскладывали товар, где-то спорили о цене рыбы, мальчишка с корзиной хлеба ловко лавировал между телегами."
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // preview: a few lines of text under the ruler
-        Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp)).background(if (dark) Color(0xFF1E1E20) else Color(0xFFFBF8F1))) {
+        Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp)).background(if (dark) Color(0xFF1E1E20) else Color(0xFFFBF8F1))) {
             Text(sample, Modifier.padding(14.dp), color = if (dark) Color(0xFFD8D4CC) else Color(0xFF1F1F1F), fontSize = 15.sp, lineHeight = 22.sp)
             val lh = with(LocalDensity.current) { 22.sp.toPx() }
             Canvas(Modifier.fillMaxSize()) { drawRuler(cfg, (14.dp.toPx() + lh * (1 + cfg.lines / 2f)) / size.height, lh, dark, tm) }
@@ -175,7 +242,7 @@ fun RulerEditor(cfg: RulerCfg, dark: Boolean, onChange: (RulerCfg) -> Unit) {
             RulerStyle.entries.forEach { st -> FilterChip(cfg.style == st, { onChange(cfg.copy(style = st)) }, { Text(st.title) }) }
         }
         Text("Строк в окне: ${cfg.lines}", style = MaterialTheme.typography.labelLarge)
-        Slider(cfg.lines.toFloat(), { onChange(cfg.copy(lines = it.roundToInt().coerceIn(1, 3))) }, valueRange = 1f..3f, steps = 1)
+        Slider(cfg.lines.toFloat(), { onChange(cfg.copy(lines = it.roundToInt().coerceIn(1, 5))) }, valueRange = 1f..5f, steps = 3)
         Text("Цвет", style = MaterialTheme.typography.labelLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             RulerCfg.COLORS.forEach { col ->
@@ -191,6 +258,19 @@ fun RulerEditor(cfg: RulerCfg, dark: Boolean, onChange: (RulerCfg) -> Unit) {
         if (cfg.style == RulerStyle.FRAME || cfg.style == RulerStyle.UNDERLINE) {
             Text("Толщина линии", style = MaterialTheme.typography.labelLarge)
             Slider(cfg.border.toFloat(), { onChange(cfg.copy(border = it.roundToInt())) }, valueRange = 1f..6f)
+        }
+        Text("Двигай линейку, потянув за саму полосу или за ручку у края. Двойной тап по строке ставит её туда.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().clickable { onChange(cfg.copy(vol = !cfg.vol)) }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Кнопки громкости двигают линейку")
+                Text("По строке вверх и вниз, с последней строки — на следующую страницу", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(cfg.vol, null)
+        }
+        Row(Modifier.fillMaxWidth().clickable { onChange(cfg.copy(top = !cfg.top)) }, verticalAlignment = Alignment.CenterVertically) {
+            Text("На новой странице — к первой строке", Modifier.weight(1f))
+            Switch(cfg.top, null)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Мои стили", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))

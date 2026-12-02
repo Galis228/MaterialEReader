@@ -76,11 +76,29 @@ fun PageAnalysisScreen(bookId: String, from: Int, to: Int, mode0: String?, onBac
             finally { if (busy == key) busy = null }
         }
     }
-    LaunchedEffect(text, mode, deep) { if (text != null) run(mode, deep) }
+    val look = rememberLook("page")
+    LaunchedEffect(text, mode, deep, look) { if (text != null) run(if (look > 0) "words" else mode, deep) }
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
     ToolScaffold("Разбор страницы", entry?.title ?: "", "tool-page", onBack, actions = {
+        LookButton("page", bookId)
         IconButton(onClick = { showText = !showText }) { Icon(if (showText) Icons.Rounded.VisibilityOff else Icons.Rounded.Notes, "Текст страницы") }
     }) {
+        if (look > 0) {
+            Row(Modifier.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                SingleChoiceSegmentedButtonRow {
+                    SegmentedButton(!deep, { deep = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Главные слова") }
+                    SegmentedButton(deep, { deep = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Больше") }
+                }
+                Spacer(Modifier.weight(1f))
+                if (busy != null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
+            val t = text
+            if (t == null) Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
+            else Box(Modifier.weight(1f)) { PageLookBody(look, t, answers["words/$deep"].orEmpty()) { sentence = it } }
+            sentence?.let { st -> SentenceSheet(st, sys) { sentence = null } }
+            return@ToolScaffold
+        }
         PrimaryTabRow(selectedTabIndex = MODES.indexOfFirst { it.first == mode }) {
             MODES.forEach { (k, l) -> Tab(mode == k, { mode = k }, text = { Text(l) }) }
         }
@@ -116,6 +134,81 @@ fun PageAnalysisScreen(bookId: String, from: Int, to: Int, mode0: String?, onBac
     }
     sentence?.let { s -> SentenceSheet(s, sys) { sentence = null } }
 }
+
+/** «**слово** — значение» lines of the words answer. */
+internal fun parseWords(a: String): List<Pair<String, String>> =
+    Regex("""\*\*(.+?)\*\*\s*[—–-]+\s*(.+)""").findAll(a).map { it.groupValues[1].trim() to it.groupValues[2].trim().trimEnd('.') }.filter { it.first.length >= 2 }.toList()
+
+/**
+ * The page with its hard words explained in a look: «Поля» (notes on the margin next to the sentence)
+ * or «Подсказки» (the words underlined in the text, a tap shows the meaning).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PageLookBody(look: Int, text: String, answer: String, onSentence: (String) -> Unit) {
+    val words = remember(answer) { parseWords(answer) }
+    val sentences = remember(text) { text.split(Regex("(?<=[.!?…])\\s+")).filter { it.isNotBlank() } }
+    fun found(s: String) = words.filter { (w, _) -> s.contains(w, true) || s.contains(w.take(maxOf(4, w.length - 2)), true) }
+    val mark = MaterialTheme.colorScheme.tertiary
+    val serif = androidx.compose.ui.text.font.FontFamily.Serif
+    fun styled(s: String, ws: List<Pair<String, String>>, onWord: ((Pair<String, String>) -> Unit)?) = androidx.compose.ui.text.buildAnnotatedString {
+        append(s)
+        ws.forEach { p ->
+            val stem = p.first.take(maxOf(4, p.first.length - 2))
+            val i = s.indexOf(p.first, ignoreCase = true).takeIf { it >= 0 } ?: s.indexOf(stem, ignoreCase = true)
+            if (i < 0) return@forEach
+            var e = i + stem.length; while (e < s.length && s[e].isLetter()) e++
+            val style = androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline, color = mark)
+            if (onWord != null) addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(p.first, androidx.compose.ui.text.TextLinkStyles(style)) { onWord(p) }, i, e)
+            else addStyle(style, i, e)
+        }
+    }
+    if (look == 1) LazyColumnPage {
+        sentences.forEach { s ->
+            val ws = found(s)
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Text(styled(s, ws, null), Modifier.weight(.62f).combinedClickable(onClick = {}, onLongClick = { onSentence(s) }), fontFamily = serif, style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.weight(.38f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ws.forEach { (w, m) ->
+                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
+                            Text(androidx.compose.ui.text.buildAnnotatedString { pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)); append(w); pop(); append(" — "); append(m) },
+                                Modifier.padding(6.dp), style = MaterialTheme.typography.labelSmall, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                        }
+                    }
+                }
+            }
+        }
+        if (answer.isBlank()) Text("ИИ ищет трудные слова…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Пояснения на полях — рядом со своей строкой. Долгое нажатие на предложение — разобрать его.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        var tip by remember { mutableStateOf<Pair<String, String>?>(null) }
+        Column(Modifier.fillMaxSize()) {
+            LazyColumnPage(Modifier.weight(1f)) {
+                Text(androidx.compose.ui.text.buildAnnotatedString {
+                    sentences.forEachIndexed { k, s -> if (k > 0) append(" "); append(styled(s, found(s)) { tip = it }) }
+                }, fontFamily = serif, style = MaterialTheme.typography.bodyLarge, lineHeight = androidx.compose.ui.unit.TextUnit(26f, androidx.compose.ui.unit.TextUnitType.Sp))
+                if (answer.isBlank()) Text("ИИ ищет трудные слова…", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Подчёркнутые слова — с подсказкой. Коснись слова.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.animation.AnimatedVisibility(tip != null) {
+                val (w, m) = tip ?: ("" to "")
+                Surface(Modifier.fillMaxWidth().padding(12.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
+                    Row(Modifier.padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(w, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                            Text(m, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        IconButton(onClick = { tip = null }) { Icon(Icons.Rounded.Close, "Закрыть") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LazyColumnPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 24.dp), content = content)
 
 @Composable
 private fun SentenceSheet(s: String, sys: String, onDismiss: () -> Unit) {

@@ -73,7 +73,9 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
     var expanded by remember { mutableStateOf(setOf<Int>()) }
     var awayClosed by rememberSaveable { mutableStateOf(false) }
     val lastSeen = remember(bookId) { prefs.getInt("time_$bookId", -1) }
+    val look = rememberLook("time")
     ToolScaffold("Хронология", bc?.let { "${it.intel.visibleEvents().size} событий · «${it.entry.title}»" } ?: "", "tool-time", onBack, actions = {
+        LookButton("time", bookId)
         IconButton(onClick = { searching = !searching; if (!searching) search = "" }) { Icon(Icons.Rounded.Search, "Поиск") }
         IconButton(onClick = { worldOrder = !worldOrder; toast(ctx, if (worldOrder) "По годам: воспоминания встают на своё место" else "Как в книге") }) {
             Icon(Icons.Rounded.SwapVert, "Порядок", tint = if (worldOrder) MaterialTheme.colorScheme.primary else LocalContentColor.current)
@@ -89,7 +91,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
         var t by rememberMoment(bookId, intel)
         if (searching) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Когда Андрей был ранен…") },
             singleLine = true, shape = RoundedCornerShape(28.dp), trailingIcon = { IconButton(onClick = { search = ""; searching = false }) { Icon(Icons.Rounded.Close, "Закрыть") } })
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        if (look == 0) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             SegmentedButton(!lanes, { lanes = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Лента") }
             SegmentedButton(lanes, { lanes = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Дорожки героев") }
         }
@@ -106,7 +108,8 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
             .filter { e -> person == null || person in e.people }
             .filter { e -> search.isBlank() || (e.title + " " + e.text + " " + e.people.joinToString(" ") + " " + e.date).contains(search, true) }
             .let { l -> if (worldOrder) l.sortedWith(compareBy({ it.year ?: (1e9 + it.unit) }, { it.unit })) else l.sortedWith(compareBy({ it.unit }, { it.id })) }
-        if (lanes) Lanes(intel, list) { open = it }
+        if (look > 0) Box(Modifier.weight(1f).padding(top = 6.dp)) { TimelineLookBody(look, intel, list) { open = it } }
+        else if (lanes) Lanes(intel, list) { open = it }
         else Box(Modifier.weight(1f)) {
             // room at the end for the bar below, so the last card is never under it
             LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
@@ -204,6 +207,16 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
                 }
             }
             adding = false; edit = null
+        }
+    }
+}
+
+/** «Лента» drawn for the look previews. */
+@Composable
+internal fun TimelinePreviewList(intel: Intel, last: Int) {
+    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        intel.visibleEvents().filter { it.unit <= last }.sortedBy { it.unit }.take(12).forEach { e ->
+            EventRow(e, false, Modifier, { n -> groupColor(intel.people[n]?.group ?: "") }) {}
         }
     }
 }

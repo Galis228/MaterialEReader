@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -87,6 +89,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
     var bookModelName by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(bookId, pick) { bookModelName = repo.bookModel(bookId)?.name }
     val focus = LocalFocusManager.current
+    val look = rememberLook("hub")
 
     val entry = bc?.entry
     val behind = entry != null && bc.intel.readTo < entry.position + 1 && entry.position + 1 > (bc.intel.units.firstOrNull()?.start ?: 0)
@@ -139,8 +142,10 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                 title = { Text(entry?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },
                 actions = {
+                    LookButton("hub", bookId)
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Ещё") }
                     DropdownMenu(menu, { menu = false }) {
+                        LocalOpenLooks.current?.let { openLooks -> DropdownMenuItem(text = { Text("Вид ИИ-разбора") }, leadingIcon = { Icon(Icons.Rounded.Palette, null) }, onClick = { menu = false; openLooks(bookId) }) }
                         DropdownMenuItem(text = { Text("Модели ИИ") }, leadingIcon = { Icon(Icons.Rounded.Memory, null) }, onClick = { menu = false; onModels() })
                         DropdownMenuItem(text = { Text("ИИ читает со мной") }, leadingIcon = { Icon(Icons.Rounded.Sync, null) },
                             trailingIcon = { Switch(auto, null) }, onClick = { auto = !auto; prefs.edit().putBoolean("auto_$bookId", auto).apply() })
@@ -233,11 +238,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                             }
                         }
                     }
-                    item(key = "tiles") {
-                        FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            TILES.forEach { t -> ToolTile(t, preview(intel, t.key), Modifier.weight(1f)) { onOpenTool(t.key, null) } }
-                        }
-                    }
+                    item(key = "tiles") { HubTools(look, intel, onOpenTool) }
                     val pins = intel.visibleEvents().filter { it.pinned }
                     val pinnedNotes = mine.filter { it.pinned }
                     if (pins.isNotEmpty() || pinnedNotes.isNotEmpty()) item(key = "pins") {
@@ -297,6 +298,86 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
         text = { Text("Персонажи, хронология, пересказы, справочник и ответы ИИ по этой книге удалятся. Твои заметки к тексту останутся.") },
         confirmButton = { TextButton(onClick = { repo.forget(bookId); AiHistory.get(ctx).removeBook(bookId); confirmForget = false }) { Text("Забыть") } },
         dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Отмена") } })
+}
+
+/** The tools of the hub in a look: «Плитки», «Список» (rows with a live hint) or «Журнал» (the latest part big, the rest in a strip). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HubTools(look: Int, intel: Intel, onOpenTool: (String, String?) -> Unit) {
+    when (look) {
+        1 -> Column {
+            TILES.forEachIndexed { i, t ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onOpenTool(t.key, null) }.padding(vertical = 10.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(t.color.copy(alpha = .16f)), Alignment.Center) { Icon(t.icon, null, tint = t.color) }
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(t.title, fontWeight = FontWeight.SemiBold)
+                        Text(preview(intel, t.key), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    when (t.key) {
+                        "map" -> Row { intel.people.values.filter { !it.minor }.sortedByDescending { it.mentions }.take(3).forEachIndexed { k, p -> Box(Modifier.offset(x = (-8 * k).dp)) { Avatar(p.name, groupColor(p.group), 28) } } }
+                        "themes" -> androidx.compose.foundation.Canvas(Modifier.size(56.dp, 26.dp)) {
+                            val v = intel.themes.values.maxByOrNull { it.weight.values.sum() }?.weight ?: emptyMap()
+                            val n = (v.keys.maxOrNull() ?: 0) + 1
+                            val path = androidx.compose.ui.graphics.Path()
+                            (0 until n).forEach { u -> val x = if (n <= 1) 0f else size.width * u / (n - 1); val y = size.height * (1f - (v[u] ?: 0) / 3f); if (u == 0) path.moveTo(x, y) else path.lineTo(x, y) }
+                            drawPath(path, t.color, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5.dp.toPx()))
+                        }
+                        else -> Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (i < TILES.size - 1) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
+            }
+        }
+        2 -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val last = intel.units.indexOfLast { it.doneTo > it.start }
+            val r = intel.recaps[last]
+            Surface(onClick = { onOpenTool("recap", null) }, shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp)) {
+                    Text(("Где ты сейчас · " + (intel.units.getOrNull(last)?.title ?: "")).uppercase(), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r?.line ?: "Пусть ИИ прочитает книгу — здесь появится главное о прочитанном", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
+                    r?.open?.takeIf { it.isNotBlank() }?.let { Text("Открытый вопрос: $it", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+            val people = intel.people.values.filter { !it.minor && !it.cameo }.sortedByDescending { it.mentions }.take(10)
+            if (people.isNotEmpty()) {
+                Text("ЛЮДИ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(people, key = { it.name }) { p ->
+                        Column(Modifier.width(62.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpenTool("map", p.name) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Avatar(p.name, groupColor(p.group), 50)
+                            Text(p.name.substringBefore(' '), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Text("ВСЁ О КНИГЕ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(TILES.filter { it.key != "map" }, key = { it.key }) { t ->
+                    Surface(onClick = { onOpenTool(t.key, null) }, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.size(150.dp, 124.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Icon(t.icon, null, tint = t.color)
+                            Spacer(Modifier.weight(1f))
+                            Text(t.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(preview(intel, t.key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+        else -> FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TILES.forEach { t -> ToolTile(t, preview(intel, t.key), Modifier.weight(1f)) { onOpenTool(t.key, null) } }
+        }
+    }
+}
+
+/** The hub drawn small for the look previews. */
+@Composable
+internal fun HubLookPreview(look: Int, bc: BookCtx) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(bc.entry.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(bc.entry.author, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        HubTools(look, bc.intel) { _, _ -> }
+    }
 }
 
 private fun preview(i: Intel, key: String): String = when (key) {

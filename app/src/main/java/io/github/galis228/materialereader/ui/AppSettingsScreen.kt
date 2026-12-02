@@ -13,6 +13,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -339,6 +340,14 @@ fun AppSettingsScreen(onBack: () -> Unit) {
                         Text("Влияет на объяснения, пересказы и ответы на вопросы.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                     }
+                }
+                item { Section("Вид ИИ-разбора") }
+                item {
+                    val openLooks = io.github.galis228.materialereader.ui.ai.LocalOpenLooks.current
+                    ListItem(headlineContent = { Text("Как выглядят экраны ИИ") },
+                        supportingContent = { Text("Персонажи, хронология, пересказы и другие — у каждого несколько вариантов со своим именем") },
+                        leadingContent = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Palette, null) },
+                        modifier = Modifier.clickable { openLooks?.invoke(null) })
                 }
                 item { Section("Модель") }
                 item { AiSettingsBlock() }
