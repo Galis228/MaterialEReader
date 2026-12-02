@@ -68,7 +68,7 @@ private fun Guide(intel: Intel, shown: List<io.github.galis228.materialereader.a
                         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             p.units.sorted().take(4).forEach { u ->
                                 Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                                    Text(intel.units.getOrNull(u)?.title ?: "Часть ${u + 1}", Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(intel.partTitle(u), Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             if (p.units.size > 4) Text("+${p.units.size - 4}", style = MaterialTheme.typography.labelSmall)
@@ -118,7 +118,7 @@ private fun Scheme(intel: Intel, places: List<io.github.galis228.materialereader
         units.forEachIndexed { li, u ->
             Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(26.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(LINE_COLORS[li % LINE_COLORS.size]))
-                Text("  " + (intel.units.getOrNull(u)?.title ?: "Часть ${u + 1}"), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("  " + (intel.partTitle(u)), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Text("Крупная станция — место, куда книга возвращается чаще. Тап — подробнее.", Modifier.padding(16.dp, 8.dp, 16.dp, 16.dp),

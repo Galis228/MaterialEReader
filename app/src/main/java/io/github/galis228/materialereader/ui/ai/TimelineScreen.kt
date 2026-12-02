@@ -132,7 +132,7 @@ fun TimelineScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt:
                             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) { Icon(kind(e.type).third, null, tint = kind(e.type).second); Text("  " + e.title) } } }
                     }
                 }
-                val groups = if (worldOrder) list.groupBy { (it.year?.toInt()?.toString() ?: "Без даты") } else list.groupBy { intel.units.getOrNull(it.unit)?.title ?: "" }
+                val groups = if (worldOrder) list.groupBy { (it.year?.toInt()?.toString() ?: "Без даты") } else list.groupBy { intel.partTitle(it.unit) }
                 val minImp = when (density) { 1 -> 3; 2 -> 2; else -> 1 }
                 groups.entries.forEachIndexed { gi, (g, evs) ->
                     stickyHeader(key = "h$gi$g") {
@@ -247,6 +247,7 @@ private fun EventRow(e: IEvent, fresh: Boolean, modifier: Modifier, colorOf: (St
                 Text(e.title, style = if (e.imp == 3) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium, fontWeight = if (e.imp >= 2) FontWeight.SemiBold else FontWeight.Normal)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (e.date.isNotBlank()) Text(e.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (e.vol.isNotBlank()) Text("из «${e.vol}»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     e.people.take(4).forEach { Avatar(it, colorOf(it), 18) }
                     if (fresh) Badge(containerColor = Color(0xFFE8710A)) { Text("новое") }
                     if (e.mine) Badge(containerColor = Color(0xFF00796B)) { Text("моё") }

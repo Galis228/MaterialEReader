@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.SelectAll
@@ -173,6 +174,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
     val simple = st?.simpleMode == true
     val layout = st?.libraryLayout ?: io.github.galis228.materialereader.data.LibraryLayout.TABS
     val selecting = selected.isNotEmpty()
+    var seriesFor by remember { mutableStateOf<Set<String>?>(null) }
     BackHandler(enabled = selecting) { selected = emptySet() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -253,6 +255,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
                 actions = {
                     IconButton(onClick = { selected = shown.map { it.id }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Выбрать все") }
                     IconButton(onClick = { shelfPickFor = selected }) { Icon(Icons.AutoMirrored.Rounded.Label, "На полку") }
+                    IconButton(onClick = { seriesFor = selected }) { Icon(androidx.compose.material.icons.Icons.Rounded.CollectionsBookmark, "Объединить в серию") }
                     IconButton(onClick = { val ids = selected; scope.launch { library.editMany(ids) { it.copy(readMark = 1, finishedAt = it.finishedAt.takeIf { f -> f > 0 } ?: System.currentTimeMillis()) } }; selected = emptySet() }) {
                         Icon(Icons.Rounded.DoneAll, "Отметить прочитанными")
                     }
@@ -412,6 +415,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         scope.launch { library.addToShelf(ids, name); snackbar.showSnackbar("${booksWord(ids.size)} на полке «$name»") }
         shelfPickFor = null; selected = emptySet()
     }) { shelfPickFor = null } }
+    seriesFor?.let { ids -> SeriesEditorSheet(ids) { seriesFor = null; selected = emptySet() } }
 
     menuFor?.let { b ->
         // keep the sheet showing fresh data (cover, read mark) for the same book

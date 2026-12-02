@@ -266,13 +266,45 @@ class Library private constructor(private val ctx: Context) {
         }
     }
 
+    /** The books of a series in reading order: by number, unnumbered ones by title after them. */
+    fun seriesBooks(series: String): List<BookEntry> {
+        if (series.isBlank()) return emptyList()
+        return _books.value.filter { it.series.equals(series, true) }
+            .sortedWith { a, b -> when {
+                a.seriesIndex > 0f && b.seriesIndex > 0f -> a.seriesIndex.compareTo(b.seriesIndex)
+                a.seriesIndex > 0f -> -1
+                b.seriesIndex > 0f -> 1
+                else -> NaturalOrder.compare(a.title, b.title)
+            } }
+    }
+
+    /** All series in the library, with their books in order. */
+    fun allSeries(): Map<String, List<BookEntry>> =
+        _books.value.filter { it.series.isNotBlank() }.groupBy { it.series.trim() }.mapValues { (k, _) -> seriesBooks(k) }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
+    /**
+     * Makes [ordered] one series named [name], numbered 1, 2, 3… in that order (the order of the story);
+     * [removed] leave it.
+     */
+    suspend fun setSeries(name: String, ordered: List<String>, removed: Collection<String> = emptyList()) {
+        val n = name.trim()
+        val pos = ordered.withIndex().associate { (i, id) -> id to (i + 1).toFloat() }
+        editMany(pos.keys + removed) { b ->
+            when {
+                b.id in pos -> b.copy(series = n, seriesIndex = pos.getValue(b.id))
+                b.id in removed -> b.copy(series = "", seriesIndex = 0f)
+                else -> b
+            }
+        }
+    }
+
     /** The next volume or chapter of the same series, for reading straight on. */
     fun nextInSeries(id: String): BookEntry? {
         val e = entry(id) ?: return null
         if (e.series.isEmpty()) return null
-        val same = _books.value.filter { it.series.equals(e.series, true) && it.id != id && !it.hidden }
-        return same.filter { it.seriesIndex > e.seriesIndex }.minByOrNull { it.seriesIndex }
-            ?: if (e.seriesIndex == 0f) same.filter { NaturalOrder.compare(it.title, e.title) > 0 }.minWithOrNull { a, b -> NaturalOrder.compare(a.title, b.title) } else null
+        val order = seriesBooks(e.series).filter { !it.hidden || it.id == id }
+        val i = order.indexOfFirst { it.id == id }
+        return if (i < 0) null else order.getOrNull(i + 1)
     }
 
     /** A text copy of a PDF (Android 15+ reads the text layer), added to the library as its own book. */

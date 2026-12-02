@@ -114,7 +114,7 @@ fun ModelsScreen(onBack: () -> Unit) {
                             Text("Память серии", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                             Switch(series, { series = it; repo.seriesMemory = it })
                         }
-                        Text("Во втором томе персонажи, события и справочник первого уже на месте.", style = MaterialTheme.typography.bodySmall)
+                        Text("Во втором томе персонажи, связи, важные события, места и справочник прошлых томов уже на месте, а ИИ читает новый том, зная героев. Порядок томов задаётся в «Серия и порядок книг» в меню книги.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

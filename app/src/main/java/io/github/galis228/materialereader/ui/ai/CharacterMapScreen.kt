@@ -569,6 +569,7 @@ private fun PeopleList(bookId: String, intel: Intel, t: Int, onPick: (String) ->
                     Column(Modifier.weight(1f)) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (p.group.isNotBlank()) Text(p.group, color = groupColor(p.group), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (p.vol.isNotBlank()) Text("знаком по «${p.vol}»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val alias = if (q.isNotBlank() && !p.name.contains(q, true)) p.aliases.firstOrNull { it.contains(q, true) } else null
                         alias?.let { Text("«$it» — это он(а)", style = MaterialTheme.typography.labelSmall) }
                         if (p.about.isNotBlank()) Text(p.about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))

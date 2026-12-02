@@ -105,10 +105,12 @@ fun BookMenuSheet(
     var covers by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var shelving by remember { mutableStateOf(false) }
+    var seriesEdit by remember { mutableStateOf(false) }
     val aiCount = io.github.galis228.materialereader.ai.AiHistory.get(LocalContext.current).all.collectAsState().value.count { it.bookId == book.id }
     if (shelving) { BookShelvesSheet(book.id) { shelving = false; onDismiss() }; return }
     if (covers) { CoverSheet(book) { covers = false; onDismiss() }; return }
     if (editing) { EditBookDialog(book) { editing = false; onDismiss() }; return }
+    if (seriesEdit) { SeriesEditorSheet(listOf(book.id)) { seriesEdit = false; onDismiss() }; return }
 
     XSheet(onDismissRequest = onDismiss) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
@@ -166,6 +168,9 @@ fun BookMenuSheet(
             if (!book.isComic) ListItem({ Text("ИИ о книге") }, Modifier.clickable { onDismiss(); onAi() },
                 supportingContent = { Text(if (aiCount > 0) "Персонажи, хронология, пересказы · ответов: $aiCount" else "Персонажи, хронология, пересказы") },
                 leadingContent = { Icon(Icons.Rounded.AutoAwesome, null) }, colors = colors)
+            ListItem({ Text(if (book.series.isBlank()) "Добавить в серию" else "Серия и порядок книг") }, Modifier.clickable { seriesEdit = true },
+                supportingContent = { Text(if (book.series.isBlank()) "Объединить с другими книгами и расставить по хронологии" else "«${book.series}»: порядок, добавить или убрать книги") },
+                leadingContent = { Icon(Icons.Rounded.CollectionsBookmark, null) }, colors = colors)
             ListItem({ Text("Название, автор, серия") }, Modifier.clickable { editing = true },
                 leadingContent = { Icon(Icons.Rounded.Edit, null) }, colors = colors)
             if (book.hidden) ListItem({ Text("Вернуть из скрытых") }, Modifier.clickable { scope.launch { library.setHidden(book.id, false) }; onDismiss() },

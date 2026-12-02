@@ -88,6 +88,18 @@ fun RecapScreen(bookId: String, onBack: () -> Unit, onOpenAt: (Int) -> Unit, onO
                     }
                 }
             }
+            if (scope == "all" && intel.past.isNotEmpty()) item(key = "past") {
+                // the earlier volumes of the series, a line per part
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Прошлые тома серии", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        intel.past.forEach { v ->
+                            Text(v.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            v.recaps.forEach { (_, line) -> Text("• $line", style = MaterialTheme.typography.bodyMedium) }
+                        }
+                    }
+                }
+            }
             if (scope == "all" && length == 0 && units.size > 3) item {
                 // the whole book in one breath: one line per part
                 Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer) {

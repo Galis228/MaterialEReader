@@ -34,23 +34,28 @@ class IPerson(val name: String, var group: String, var about: String, val aliase
               /** An episodic, nameless or one-off figure: kept, but folded away. */
               var minor: Boolean = false,
               /** A real or famous figure the book only mentions (Сартр, Хуфу): not a character of the story. */
-              var cameo: Boolean = false)
+              var cameo: Boolean = false,
+              /** Shown from an earlier volume of the series: that volume's title (not saved). */
+              var vol: String = "")
 /**
  * A tie: [b] is [kind] of [a] («Джованни» is "parent" of «Эцио»). The app words it from either side, so no direction mix-ups.
  * [label] is only used for "other" (and old data). [type] is the line style family derived from [kind].
  */
 class IRel(var a: String, var b: String, var label: String, var type: String, val from: Int, var until: Int? = null, var mine: Boolean = false, var kind: String = "")
 class IEvent(val id: Long, var unit: Int, var title: String, var text: String, var type: String, var imp: Int, val people: List<String>,
-             var date: String, var year: Double?, var mine: Boolean = false, var pinned: Boolean = false, var gone: Boolean = false)
-class IPlace(val name: String, var about: String, val units: MutableSet<Int>, val people: MutableSet<String>, val aliases: MutableSet<String> = HashSet())
+             var date: String, var year: Double?, var mine: Boolean = false, var pinned: Boolean = false, var gone: Boolean = false, var vol: String = "")
+class IPlace(val name: String, var about: String, val units: MutableSet<Int>, val people: MutableSet<String>, val aliases: MutableSet<String> = HashSet(), var vol: String = "")
 class IEntry(val name: String, var section: String, val aliases: MutableSet<String>, var def: String, var first: Int, var mentions: Int,
-             val related: MutableSet<String>, val people: MutableSet<String>, val snippets: MutableList<Pair<Int, String>>, var mine: Boolean = false)
+             val related: MutableSet<String>, val people: MutableSet<String>, val snippets: MutableList<Pair<Int, String>>, var mine: Boolean = false, var vol: String = "")
 class ITheme(val name: String, var motif: Boolean, var desc: String, val weight: MutableMap<Int, Int>, val moments: MutableList<Pair<Int, String>>, val people: MutableSet<String>)
 class IQuiz(val q: String, val options: List<String>, val right: Int)
 class IRecap(val unit: Int, var line: String, var kid: String, var details: String, val who: List<String>, val changes: List<String>,
              var open: String, var moment: String, var quote: String, var quiz: IQuiz?, var updatedAt: Long = System.currentTimeMillis())
 /** A stretch of the book read in one request: one or more chapters. [doneTo] is how far it has been read (exclusive block). */
 class IUnit(val index: Int, var title: String, val start: Int, val end: Int, var doneTo: Int = start, var renamed: Boolean = false)
+
+/** What an earlier volume of the series told: its title and number, and the recap of each part. */
+class PastVolume(val bookId: String, val title: String, val index: Float, val recaps: List<Pair<String, String>>, val people: Int, val events: Int)
 
 class Intel(val bookId: String) {
     val units = ArrayList<IUnit>()
@@ -61,6 +66,8 @@ class Intel(val bookId: String) {
     val entries = LinkedHashMap<String, IEntry>()
     val themes = LinkedHashMap<String, ITheme>()
     val recaps = HashMap<Int, IRecap>()
+    /** Earlier volumes of the series shown with this one (not saved): each volume and its recaps, part by part. */
+    val past = ArrayList<PastVolume>()
     /** Families and sides of the book («Аудиторе», «Пацци», «шайка Вьери»): people's groups are picked from these. */
     val families = ArrayList<String>()
     /** The reader's corrections, which the AI follows from then on: alias → the right name; names that aren't people / places. */
@@ -241,7 +248,7 @@ class IntelRepo private constructor(private val ctx: Context) {
         suspend fun copy(x: String): Intel { val live = get(x); val json = lock.withLock { live.toJson().toString() }; return Intel.fromJson(x, JSONObject(json)) }
         val me = copy(id)
         repairIfOld(id, get(id))
-        if (!series || !seriesMemory) return@withContext me
+        if (!series || !seriesMemory || !wholeSeries(id)) return@withContext me
         combine(me, previousVolumes(id).map { copy(it) })
     }
 
@@ -280,26 +287,78 @@ class IntelRepo private constructor(private val ctx: Context) {
         val lib = Library.get(ctx)
         val e = lib.entry(id) ?: return emptyList()
         if (e.series.isBlank()) return emptyList()
-        return lib.books.value.filter { it.series.equals(e.series, true) && it.seriesIndex < e.seriesIndex && it.id != id }.sortedBy { it.seriesIndex }.map { it.id }
+        val order = lib.seriesBooks(e.series)
+        val at = order.indexOfFirst { it.id == id }
+        return if (at <= 0) emptyList() else order.take(at).map { it.id }.filter { file(it).exists() }
     }
+
+    /** The reader's choice for a book: screens show the whole series (default) or only this book. */
+    fun wholeSeries(id: String) = ctx.getSharedPreferences("ai_tasks", 0).getBoolean("series_all_$id", true)
+    fun setWholeSeries(id: String, on: Boolean) { ctx.getSharedPreferences("ai_tasks", 0).edit().putBoolean("series_all_$id", on).apply(); _version.value++ }
 
     private fun combine(me: Intel, prev: List<Intel>): Intel {
         if (prev.isEmpty()) return me
+        val lib = Library.get(ctx)
         val id = me.bookId
         val out = Intel(id)
         out.units += me.units
+        out.families += me.families
+        out.setting = me.setting; out.groupsMode = me.groupsMode
         prev.forEach { o ->
-            o.people.values.forEach { p -> out.people.getOrPut(p.name) { IPerson(p.name, p.group, p.about, p.aliases.toMutableSet(), -1, p.mentions, mutableSetOf(-1), p.scene, p.note) } }
-            o.rels.forEach { r -> out.rels += IRel(r.a, r.b, r.label, r.type, -1, null, r.mine) }
-            o.places.values.forEach { p -> out.places.getOrPut(p.name) { IPlace(p.name, p.about, mutableSetOf(-1), p.people.toMutableSet()) } }
-            o.entries.values.forEach { en -> out.entries.getOrPut(en.name) { IEntry(en.name, en.section, en.aliases.toMutableSet(), en.def, -1, en.mentions, en.related.toMutableSet(), en.people.toMutableSet(), ArrayList(), en.mine) } }
+            val e = lib.entry(o.bookId)
+            val vt = e?.title ?: "прошлый том"
+            o.people.values.forEach { p ->
+                // the same person under another of their names: keep the first volume's name
+                val same = out.people[p.name] ?: out.people.values.firstOrNull { q -> q.aliases.any { it.equals(p.name, true) } || p.aliases.any { it.equals(q.name, true) } }
+                if (same == null) out.people[p.name] = IPerson(p.name, p.group, p.about, p.aliases.toMutableSet(), -1, p.mentions, mutableSetOf(-1), p.scene, p.note, p.sex, p.minor, p.cameo, vt)
+                else { same.mentions += p.mentions; same.aliases += p.aliases; if (p.about.isNotBlank()) same.about = p.about; if (p.group.isNotBlank()) same.group = p.group }
+            }
+            o.rels.forEach { r -> out.rels += IRel(r.a, r.b, r.label, r.type, -1, null, r.mine, r.kind) }
+            o.visibleEvents().filter { it.imp >= 2 || it.pinned || it.mine }.forEach { ev ->
+                out.events += IEvent(ev.id * 31 + o.bookId.hashCode(), -1, ev.title, ev.text, ev.type, ev.imp, ev.people, ev.date, ev.year, ev.mine, false, false, vt)
+            }
+            o.places.values.forEach { p -> out.places.getOrPut(p.name) { IPlace(p.name, p.about, mutableSetOf(-1), p.people.toMutableSet(), p.aliases.toMutableSet(), vt) } }
+            o.entries.values.forEach { en -> out.entries.getOrPut(en.name) { IEntry(en.name, en.section, en.aliases.toMutableSet(), en.def, -1, en.mentions, en.related.toMutableSet(), en.people.toMutableSet(), ArrayList(), en.mine, vt) } }
+            o.families.forEach { if (it !in out.families) out.families += it }
+            out.past += PastVolume(o.bookId, vt, e?.seriesIndex ?: 0f,
+                o.recaps.values.sortedBy { it.unit }.map { r -> (o.units.getOrNull(r.unit)?.title ?: "") to r.line }, o.people.values.count { !it.minor }, o.visibleEvents().size)
         }
-        me.people.values.forEach { p -> val q = out.people[p.name]; if (q == null) out.people[p.name] = p else { q.units += p.units; q.mentions += p.mentions; if (q.about.isBlank()) q.about = p.about } }
-        out.rels += me.rels; out.events += me.events
-        me.places.values.forEach { p -> out.places[p.name]?.let { q -> q.units += p.units; q.people += p.people } ?: run { out.places[p.name] = p } }
-        me.entries.values.forEach { en -> out.entries[en.name]?.let { q -> q.mentions += en.mentions; q.snippets += en.snippets } ?: run { out.entries[en.name] = en } }
+        // this book: a person known from before keeps one card, under the name the series already uses
+        fun prevName(n: String): String = out.people[n]?.name ?: out.people.values.firstOrNull { q -> q.vol.isNotEmpty() && q.aliases.any { it.equals(n, true) } }?.name ?: n
+        val rename = me.people.keys.associateWith { prevName(it) }
+        me.people.values.forEach { p ->
+            val q = out.people[rename[p.name]!!]
+            if (q == null) out.people[p.name] = p
+            else { q.units.remove(-1); q.units += p.units; q.units += -1; q.first = minOf(q.first, p.first); q.mentions += p.mentions; q.aliases += p.aliases
+                if (p.name != q.name) q.aliases += p.name; if (p.about.isNotBlank()) q.about = p.about; if (p.group.isNotBlank()) q.group = p.group; q.minor = q.minor && p.minor }
+        }
+        fun rn(n: String) = rename[n] ?: n
+        me.rels.forEach { r -> out.rels += IRel(rn(r.a), rn(r.b), r.label, r.type, r.from, r.until, r.mine, r.kind) }
+        me.events.forEach { ev -> out.events += if (ev.people.any { rn(it) != it }) IEvent(ev.id, ev.unit, ev.title, ev.text, ev.type, ev.imp, ev.people.map(::rn), ev.date, ev.year, ev.mine, ev.pinned, ev.gone) else ev }
+        me.places.values.forEach { p -> out.places[p.name]?.let { q -> q.units += p.units; q.people += p.people.map(::rn) } ?: run { out.places[p.name] = p } }
+        me.entries.values.forEach { en -> out.entries[en.name]?.let { q -> q.mentions += en.mentions; q.snippets += en.snippets; q.first = minOf(q.first, en.first); if (en.def.isNotBlank()) q.def = en.def } ?: run { out.entries[en.name] = en } }
         out.themes.putAll(me.themes); out.recaps.putAll(me.recaps)
+        out.samePeople.putAll(me.samePeople); out.notPeople += me.notPeople; out.samePlaces.putAll(me.samePlaces); out.notPlaces += me.notPlaces
+        out.spent = me.spent; out.model = me.model
         return out
+    }
+
+    /** What the AI knows from earlier volumes, as lines for its request: so it calls the same people by the same names. */
+    private suspend fun seriesNote(id: String): String {
+        if (!seriesMemory) return ""
+        val prev = previousVolumes(id).mapNotNull { runCatching { get(it) }.getOrNull() }
+        if (prev.isEmpty()) return ""
+        val people = LinkedHashMap<String, IPerson>()
+        prev.forEach { o -> lock.withLock { o.people.values.filter { !it.minor && !it.cameo }.forEach { p -> people.putIfAbsent(p.name, p) } } }
+        if (people.isEmpty()) return ""
+        val list = people.values.sortedByDescending { it.mentions }.take(45)
+        val fams = prev.flatMap { it.families }.distinct().take(20)
+        return buildString {
+            append("Это продолжение серии. Из прошлых томов уже известны (если это те же люди — пиши имена ровно так, не заводи новых): ")
+            append(list.joinToString("; ") { p -> p.name + (if (p.aliases.isEmpty()) "" else " (" + p.aliases.take(3).joinToString(", ") + ")") + (if (p.group.isBlank()) "" else " [${p.group}]") })
+            append("\n")
+            if (fams.isNotEmpty()) append("Семьи и стороны из прошлых томов: ").append(fams.joinToString("; ")).append("\n")
+        }
     }
 
     var seriesMemory: Boolean
@@ -423,6 +482,7 @@ class IntelRepo private constructor(private val ctx: Context) {
                 val (bookTitle, author) = meta(id)
                 val override = bookModel(id)?.let { ai.resolve(it) }
                 val todo = intel.units.filter { it.start < upTo && it.doneTo < minOf(it.end, upTo) }
+                val series = seriesNote(id)
                 var done = 0
                 _progress.update { it + (id to IntelProgress(true, 0, todo.size)) }
                 for (u in todo) {
@@ -434,7 +494,7 @@ class IntelRepo private constructor(private val ctx: Context) {
                     for ((m, group) in byModel) {
                         val t0 = group.first().task
                         val sys = system(group.toSet())
-                        val user = prompt(intel, u, text.take(ai.budgetWith(m)), group.toSet(), author)
+                        val user = series + prompt(intel, u, text.take(ai.budgetWith(m)), group.toSet(), author)
                         val reply = patiently(id, done, todo.size) { ai.completeWith(m, t0, sys, user, maxOut = 1800) }
                         lock.withLock { intel.spent += cost(m, sys.length + user.length, reply.length); intel.model = ai.nameOf(m) }
                         val json = parseJson(reply) ?: continue

@@ -53,7 +53,7 @@ private fun Scale(intel: Intel, list: List<IEvent>, onOpen: (IEvent) -> Unit) {
                     }
                 }
                 units.forEachIndexed { i, u ->
-                    Text(intel.units.getOrNull(u)?.title ?: "", Modifier.offset((24 + i * partW).dp, (axis + 16).dp).width((partW - 20).dp),
+                    Text(intel.partTitle(u), Modifier.offset((24 + i * partW).dp, (axis + 16).dp).width((partW - 20).dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val evs = list.filter { it.unit == u }
                     evs.forEachIndexed { j, e ->
@@ -118,7 +118,7 @@ private fun Metro(intel: Intel, list: List<IEvent>, onOpen: (IEvent) -> Unit) {
                 }
                 // part names over their stretch
                 bounds.entries.forEach { (u, idx) ->
-                    Text(intel.units.getOrNull(u)?.title ?: "", Modifier.offset((left + idx.first() * colW + 4).dp, 8.dp).width(((idx.last() - idx.first() + 1) * colW - 8).coerceAtLeast(50).dp),
+                    Text(intel.partTitle(u), Modifier.offset((left + idx.first() * colW + 4).dp, 8.dp).width(((idx.last() - idx.first() + 1) * colW - 8).coerceAtLeast(50).dp),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 heroes.forEachIndexed { j, h ->

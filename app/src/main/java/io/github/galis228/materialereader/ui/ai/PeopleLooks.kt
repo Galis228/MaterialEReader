@@ -110,7 +110,7 @@ private fun PersonCard(bookId: String, intel: Intel, p: IPerson, t: Int, onOpenT
             Avatar(p.name, groupColor(p.group), 52)
             Column(Modifier.padding(start = 12.dp)) {
                 Text(p.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(listOfNotNull(p.group.takeIf { it.isNotBlank() }, "${p.mentions} упоминаний").joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(listOfNotNull(p.group.takeIf { it.isNotBlank() }, "${p.mentions} упоминаний", p.vol.takeIf { it.isNotBlank() }?.let { "знаком по «$it»" }).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (p.about.isNotBlank()) Text(p.about, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyLarge)
@@ -164,6 +164,7 @@ private fun Dossier(bookId: String, intel: Intel, t: Int, center: String?, onCen
                                 val (sl, sc) = when (side) { "hero" -> "Главный герой" to MaterialTheme.colorScheme.primary; "ally" -> "На стороне ${hero.substringBefore(' ')}" to ALLY; "foe" -> "Против ${hero.substringBefore(' ')}" to FOE; else -> "Сам по себе" to MID }
                                 SideChip(sl, sc)
                                 if (p.group.isNotBlank()) SideChip(p.group, groupColor(p.group))
+                                if (p.vol.isNotBlank()) SideChip("из «${p.vol}»", MaterialTheme.colorScheme.tertiary)
                             }
                             if (p.about.isNotBlank()) Text(p.about, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyLarge)
                             if (p.note.isNotBlank()) Text("✎ " + p.note, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)
@@ -181,7 +182,7 @@ private fun Dossier(bookId: String, intel: Intel, t: Int, center: String?, onCen
                             Box(Modifier.size(30.dp).clip(CircleShape).background(k.second), Alignment.Center) { Icon(k.third, null, Modifier.size(16.dp), tint = Color.White) }
                             Column(Modifier.padding(start = 10.dp)) {
                                 Text(e.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(intel.units.getOrNull(e.unit)?.title ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(intel.partTitle(e.unit), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

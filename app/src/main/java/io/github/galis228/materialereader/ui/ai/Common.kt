@@ -80,6 +80,9 @@ fun rememberBookCtx(bookId: String): BookCtx? {
     return BookCtx(e, i, i.readTo, hidden)
 }
 
+/** A part's title; parts of earlier volumes of the series (index -1) read «Прошлые тома». */
+fun Intel.partTitle(u: Int): String = if (u < 0) "Прошлые тома" else units.getOrNull(u)?.title ?: "Часть ${u + 1}"
+
 fun toast(ctx: android.content.Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
 /** The family/side color: the same group always gets the same color. */

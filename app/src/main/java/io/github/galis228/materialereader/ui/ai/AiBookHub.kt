@@ -173,6 +173,7 @@ fun AiBookHub(bookId: String, onBack: () -> Unit, onOpenTool: (String, String?) 
                         }
                     }
                 }
+                if (bc.entry.series.isNotBlank()) item(key = "series") { SeriesCard(bookId, bc) }
                 item(key = "sync") {
                     // a trial: only the first part read, the reader is further on — show what came out and what it cost
                     val firstEnd = intel.units.firstOrNull()?.end ?: 0
@@ -368,6 +369,69 @@ private fun HubTools(look: Int, intel: Intel, onOpenTool: (String, String?) -> U
             TILES.forEach { t -> ToolTile(t, preview(intel, t.key), Modifier.weight(1f)) { onOpenTool(t.key, null) } }
         }
     }
+}
+
+/**
+ * The series this book belongs to: its place in it, «Эта книга / Вся серия» for the AI screens,
+ * what happened in the earlier volumes and the way to change the order.
+ */
+@Composable
+private fun SeriesCard(bookId: String, bc: BookCtx) {
+    val ctx = LocalContext.current
+    val repo = remember { IntelRepo.get(ctx) }
+    val lib = remember { Library.get(ctx) }
+    val books by lib.books.collectAsState()
+    val order = remember(books, bc.entry.series) { lib.seriesBooks(bc.entry.series) }
+    val at = order.indexOfFirst { it.id == bookId }
+    val before = order.take(at.coerceAtLeast(0))
+    val read = remember(books, bookId, bc.intel) { repo.previousVolumes(bookId).toSet() }
+    var whole by remember(bookId) { mutableStateOf(repo.wholeSeries(bookId)) }
+    var edit by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CollectionsBookmark, null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("Серия «${bc.entry.series}»", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Том ${at + 1} из ${order.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { edit = true }) { Text("Порядок") }
+            }
+            if (before.isNotEmpty()) {
+                if (!repo.seriesMemory) Text("Память серии выключена в «Модели ИИ».", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+                else {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        SegmentedButton(!whole, { whole = false; repo.setWholeSeries(bookId, false) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Эта книга") }
+                        SegmentedButton(whole, { whole = true; repo.setWholeSeries(bookId, true) }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Вся серия") }
+                    }
+                    Text(if (whole) "Персонажи, связи, места, справочник и важные события прошлых томов видны на всех экранах." else "Экраны показывают только эту книгу.",
+                        Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val unread = before.filter { it.id !in read }
+                    if (unread.isNotEmpty()) Text("ИИ ещё не читал: " + unread.joinToString { "«${it.title}»" } + ". Открой их разбор — и он запомнит и их.",
+                        Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    if (whole && bc.intel.past.isNotEmpty()) {
+                        TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) {
+                            Text(if (open) "Скрыть прошлые тома" else "Что было в прошлых томах"); Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                        }
+                        androidx.compose.animation.AnimatedVisibility(open) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                bc.intel.past.forEach { v ->
+                                    Column {
+                                        Text(v.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("${v.people} персонажей · ${v.events} событий", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        v.recaps.forEach { (part, line) -> Text("• " + (if (part.isNotBlank()) "$part: " else "") + line, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall) }
+                                        if (v.recaps.isEmpty()) Text("Пересказов нет", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (order.size > 1) Text("Это первый том: ИИ запомнит его для следующих.", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (edit) io.github.galis228.materialereader.ui.SeriesEditorSheet(listOf(bookId)) { edit = false }
 }
 
 /** The hub drawn small for the look previews. */
