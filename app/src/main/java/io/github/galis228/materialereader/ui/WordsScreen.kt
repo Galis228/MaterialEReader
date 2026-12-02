@@ -58,12 +58,28 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun WordsScreen(onBack: () -> Unit, onQuotes: () -> Unit = {}) {
+fun WordsScreen(onBack: () -> Unit, onQuotes: () -> Unit = {}, onOpenAt: (String, Int) -> Unit = { _, _ -> }) {
     val ctx = LocalContext.current
     val words = remember { Words.get(ctx) }
     val all by words.all.collectAsState()
     val scope = rememberCoroutineScope()
     var toDelete by remember { mutableStateOf<Word?>(null) }
+    var onlyNotes by remember { mutableStateOf(false) }
+    var book by remember { mutableStateOf<String?>(null) }
+    var gathering by remember { mutableStateOf(false) }
+    // every book's footnotes, for books read before this feature existed
+    fun gatherAll() {
+        gathering = true
+        scope.launch {
+            val lib = io.github.galis228.materialereader.data.Library.get(ctx)
+            var n = 0
+            for (b in lib.books.value.filter { !it.isComic }) n += runCatching {
+                io.github.galis228.materialereader.data.FootnoteWords.collect(ctx, b.id, lib.open(b.id), b.title)
+            }.getOrDefault(0)
+            gathering = false
+            android.widget.Toast.makeText(ctx, if (n > 0) "Новых слов из сносок: $n" else "Новых слов в сносках не нашлось", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Слова") }, navigationIcon = { if (!LocalInTab.current) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },
@@ -81,9 +97,22 @@ fun WordsScreen(onBack: () -> Unit, onQuotes: () -> Unit = {}) {
             return@Scaffold
         }
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text("Всего слов: ${all.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(all, key = { it.id }) { w ->
-                Column(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { toDelete = w }).padding(vertical = 6.dp)) {
+            val books = all.flatMap { it.book.split("; ") }.filter { it.isNotBlank() }.distinct()
+            val shown = all.filter { w -> (!onlyNotes || w.source == "footnote") && (book == null || book in w.book.split("; ")) }
+            item {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item { androidx.compose.material3.FilterChip(onlyNotes, { onlyNotes = !onlyNotes }, { Text("Из сносок · ${all.count { it.source == "footnote" }}") }) }
+                    items(books.size) { i -> val b = books[i]; androidx.compose.material3.FilterChip(book == b, { book = if (book == b) null else b }, { Text(b, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+                }
+            }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Слов: ${shown.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { gatherAll() }, enabled = !gathering) { Text(if (gathering) "Собираю…" else "Собрать из сносок всех книг") }
+                }
+            }
+            items(shown, key = { it.id }) { w ->
+                Column(Modifier.fillMaxWidth().combinedClickable(onClick = { if (w.bookId.isNotEmpty() && w.block >= 0) onOpenAt(w.bookId, w.block) }, onLongClick = { toDelete = w }).padding(vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(w.word, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         if (w.translation.isNotEmpty()) Text("  —  ${w.translation}", style = MaterialTheme.typography.bodyMedium,
@@ -91,7 +120,8 @@ fun WordsScreen(onBack: () -> Unit, onQuotes: () -> Unit = {}) {
                     }
                     Text(w.context, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(w.book, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                    Text(listOf(w.lang.takeIf { it.isNotEmpty() }, if (w.source == "footnote") "из сноски" else null, w.book).filterNotNull().joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

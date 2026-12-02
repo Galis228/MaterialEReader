@@ -15,6 +15,12 @@ import java.io.File
 data class Word(
     val id: Long, val word: String, val context: String, val translation: String, val meaning: String,
     val book: String, val createdAt: Long, val step: Int = 0, val due: Long = 0L,
+    /** "footnote" — found in a book's footnotes; "" — added by the reader. */
+    val source: String = "",
+    /** Language the footnote names («франц.», «лат.»), if any. */
+    val lang: String = "",
+    /** Where it is in the book (to open the place): book id and paragraph; -1 = unknown. */
+    val bookId: String = "", val block: Int = -1,
 )
 
 class Words private constructor(ctx: Context) {
@@ -28,6 +34,24 @@ class Words private constructor(ctx: Context) {
     fun dueNow(now: Long = System.currentTimeMillis()) = _all.value.filter { it.due <= now }
 
     suspend fun add(w: Word) = edit { list -> listOf(w.copy(due = System.currentTimeMillis())) + list.filterNot { it.word.equals(w.word, true) && it.book == w.book } }
+    /**
+     * Words from a book's footnotes: new ones are added, a word already there from another book gets that book too
+     * («Книга А; Книга Б»). Returns how many were new.
+     */
+    suspend fun addFromFootnotes(found: List<Word>): Int {
+        var added = 0
+        edit { list ->
+            val out = list.toMutableList()
+            for (w in found) {
+                val i = out.indexOfFirst { it.word.equals(w.word, true) }
+                if (i < 0) { out.add(0, w.copy(due = System.currentTimeMillis())); added++ }
+                else if (w.book !in out[i].book.split("; ")) out[i] = out[i].copy(book = out[i].book + "; " + w.book)
+            }
+            out
+        }
+        return added
+    }
+
     suspend fun update(w: Word) = edit { list -> list.map { if (it.id == w.id) w else it } }
     suspend fun remove(id: Long) = edit { list -> list.filterNot { it.id == id } }
 
@@ -50,7 +74,8 @@ class Words private constructor(ctx: Context) {
         val a = JSONArray()
         for (w in _all.value) a.put(JSONObject().put("id", w.id).put("word", w.word).put("context", w.context)
             .put("translation", w.translation).put("meaning", w.meaning).put("book", w.book)
-            .put("created", w.createdAt).put("step", w.step).put("due", w.due))
+            .put("created", w.createdAt).put("step", w.step).put("due", w.due)
+            .put("src", w.source).put("lang", w.lang).put("bookId", w.bookId).put("block", w.block))
         val tmp = File(file.path + ".tmp"); tmp.writeText(a.toString()); tmp.renameTo(file)
     }
 
@@ -59,7 +84,8 @@ class Words private constructor(ctx: Context) {
         (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
             Word(o.getLong("id"), o.getString("word"), o.optString("context"), o.optString("translation"), o.optString("meaning"),
-                o.optString("book"), o.optLong("created"), o.optInt("step"), o.optLong("due"))
+                o.optString("book"), o.optLong("created"), o.optInt("step"), o.optLong("due"),
+                o.optString("src"), o.optString("lang"), o.optString("bookId"), o.optInt("block", -1))
         }
     }.getOrDefault(emptyList())
 

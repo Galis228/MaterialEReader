@@ -1,5 +1,10 @@
 package io.github.galis228.materialereader.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
@@ -70,6 +75,8 @@ fun findFootnote(book: ParsedBook, block: Int, ref: NoteRef): Footnote {
 fun FootnotePanel(
     note: Footnote, context: String, bookTitle: String, c: PageColors, bookId: String, block: Int,
     onGo: (Int) -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier,
+    /** A foreign word this note translates: (word, translation, language), to put in «Слова». */
+    foreign: Triple<String, String, String>? = null, bubble: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -96,9 +103,11 @@ fun FootnotePanel(
     LaunchedEffect(note) { if (note.text == null) explain() }
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
 
-    val maxH = (LocalConfiguration.current.screenHeightDp * 0.32f).dp
+    val maxH = (LocalConfiguration.current.screenHeightDp * (if (bubble) 0.26f else 0.32f)).dp
+    val words = remember { io.github.galis228.materialereader.data.Words.get(ctx) }
+    val allWords by words.all.collectAsState()
     Surface(
-        modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp)
+        modifier = (if (bubble) modifier.fillMaxWidth().padding(horizontal = 10.dp) else modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp))
             .pointerInput(note) { detectVerticalDragGestures { _, dy -> if (dy > 18f) onDismiss() } },
         shape = RoundedCornerShape(20.dp), color = c.panel, contentColor = c.text, shadowElevation = 8.dp,
     ) {
@@ -122,6 +131,52 @@ fun FootnotePanel(
             Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 note.block?.let { b -> TextButton(onClick = { onGo(b) }) { Text("Перейти к сноске", color = c.accent) } }
                 if (note.text != null && answer == null) TextButton(onClick = { explain() }) { Text("Объяснить с ИИ", color = c.accent) }
+                foreign?.let { (w, tr, lang) ->
+                    val there = allWords.any { it.word.equals(w, true) }
+                    TextButton(enabled = !there, onClick = {
+                        scope.launch {
+                            words.addFromFootnotes(listOf(io.github.galis228.materialereader.data.Word(System.currentTimeMillis(), w, context, tr, "", bookTitle,
+                                System.currentTimeMillis(), source = "footnote", lang = lang, bookId = bookId, block = block)))
+                        }
+                    }) { Text(if (there) "В словаре ✓" else "В словарь", color = if (there) c.muted else c.accent) }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * A footnote shown as a bubble over the text: under its mark, or above it when the mark is in the lower part of the screen,
+ * with a small arrow pointing at the mark.
+ */
+@Composable
+fun FootnoteBubble(visible: Boolean, mark: androidx.compose.ui.geometry.Rect, c: PageColors, content: @Composable () -> Unit) {
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    androidx.compose.animation.AnimatedVisibility(visible, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = .92f),
+        exit = androidx.compose.animation.fadeOut()) {
+        androidx.compose.ui.layout.Layout(
+            content = {
+                Box { content() }
+                androidx.compose.foundation.Canvas(Modifier.size(18.dp, 9.dp)) {
+                    val p = androidx.compose.ui.graphics.Path().apply { moveTo(0f, size.height); lineTo(size.width / 2, 0f); lineTo(size.width, size.height); close() }
+                    drawPath(p, c.panel)
+                }
+            },
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() },
+        ) { ms, cs ->
+            val m = mark.translate(-origin.x, -origin.y)
+            val gap = 10.dp.roundToPx()
+            val below = m.center.y < cs.maxHeight * 0.55f
+            val room = if (below) cs.maxHeight - m.bottom.toInt() - gap * 2 else m.top.toInt() - gap * 2
+            val panel = ms[0].measure(cs.copy(minWidth = 0, minHeight = 0, maxHeight = room.coerceAtLeast(cs.maxHeight / 4)))
+            val arrow = ms[1].measure(cs.copy(minWidth = 0, minHeight = 0))
+            layout(cs.maxWidth, cs.maxHeight) {
+                val y = if (below) (m.bottom.toInt() + gap) else (m.top.toInt() - gap - panel.height)
+                val yy = y.coerceIn(0, (cs.maxHeight - panel.height).coerceAtLeast(0))
+                panel.place(0, yy)
+                val ax = (m.center.x.toInt() - arrow.width / 2).coerceIn(gap * 2, (cs.maxWidth - gap * 2 - arrow.width).coerceAtLeast(gap * 2))
+                if (below) arrow.placeWithLayer(ax, yy - arrow.height + 1) else arrow.placeWithLayer(ax, yy + panel.height - 1) { rotationZ = 180f }
             }
         }
     }

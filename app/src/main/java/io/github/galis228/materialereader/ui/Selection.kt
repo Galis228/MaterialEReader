@@ -77,10 +77,12 @@ import kotlinx.coroutines.launch
 /** Word boundaries around [at] in [text] (letters, digits, apostrophes and inner hyphens). */
 fun wordAt(text: String, at: Int): IntRange {
     if (text.isEmpty()) return 0..0
-    fun inWord(i: Int) = i in text.indices && (text[i].isLetterOrDigit() || text[i] in "'’ʼ" ||
+    fun inWord(i: Int) = i in text.indices && (text[i].isLetterOrDigit() || text[i] in "'’ʼ\u00AD\u0301" ||
         (text[i] == '-' && i > 0 && i < text.lastIndex && text[i - 1].isLetter() && text[i + 1].isLetter()))
     var a = at.coerceIn(0, text.lastIndex)
     if (!inWord(a) && inWord(a - 1)) a--
+    // a finger between words: take the nearest word, not a lone space or comma
+    if (!inWord(a)) (1..3).firstNotNullOfOrNull { d -> listOf(a + d, a - d).firstOrNull { inWord(it) } }?.let { a = it }
     if (!inWord(a)) return a until a + 1
     var b = a
     while (inWord(a - 1)) a--
@@ -106,8 +108,8 @@ fun SelectionSheet(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tf by remember { mutableStateOf(TextFieldValue(blockText, TextRange(initial.first, initial.last + 1))) }
-    val sel = tf.selection.let { if (it.collapsed) TextRange(initial.first, initial.last + 1) else TextRange(it.min, it.max) }
+    // the selection is made on the page itself; here it is fixed (a focused text field used to move it, e.g. to «В»)
+    val sel = TextRange(initial.first.coerceIn(0, blockText.length), (initial.last + 1).coerceIn(0, blockText.length))
     val selected = blockText.substring(sel.start.coerceIn(0, blockText.length), sel.end.coerceIn(0, blockText.length)).trim()
     val overlapping = highlights.filter { it.whole || (it.start < sel.end && sel.start < it.end) }
     var note by remember { mutableStateOf(overlapping.firstOrNull()?.note.orEmpty()) }
@@ -122,7 +124,6 @@ fun SelectionSheet(
     var forced by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val maxText = (LocalConfiguration.current.screenHeightDp * 0.22f).dp
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
 
     fun highlight(color: Int) {
@@ -169,15 +170,19 @@ fun SelectionSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Потяни за края выделения, чтобы взять больше слов", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            BasicTextField(
-                value = tf, onValueChange = { tf = it.copy(text = blockText) }, readOnly = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(Color.Transparent),
-                modifier = Modifier.fillMaxWidth().heightIn(max = maxText).focusRequester(focus)
-                    .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
-            )
+            // the sentence around the selection, the selection itself marked
+            val ctxText = remember(blockText, sel) {
+                val a = blockText.lastIndexOfAny(charArrayOf('.', '!', '?', '…'), (sel.start - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+                val b = blockText.indexOfAny(charArrayOf('.', '!', '?', '…'), sel.end).let { if (it < 0) blockText.length else it + 1 }
+                androidx.compose.ui.text.buildAnnotatedString {
+                    append(blockText.substring(a, sel.start).trimStart())
+                    pushStyle(androidx.compose.ui.text.SpanStyle(background = Color(0x553D7BFD), fontWeight = FontWeight.SemiBold))
+                    append(blockText.substring(sel.start, sel.end)); pop()
+                    append(blockText.substring(sel.end, b))
+                }
+            }
+            Text(ctxText, style = MaterialTheme.typography.bodyLarge, maxLines = 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp))
             Text("«$selected»", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -1,5 +1,6 @@
 package io.github.galis228.materialereader.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -145,6 +146,10 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
                     ColorRow(NotePalette, s.noteColor) { onChange(s.copy(noteColor = it)) }
                 }
                 1 -> {
+                    // reading ruler: a band over the lines being read, its look chosen here
+                    val ruler = RulerCfg.of(s.ruler)
+                    SwitchRow("Линейка для чтения", ruler.on) { onChange(s.copy(ruler = ruler.copy(on = it).json())) }
+                    if (ruler.on) RulerEditor(ruler, isSystemInDarkTheme()) { onChange(s.copy(ruler = it.copy(on = true).json())) }
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         ReadMode.entries.forEachIndexed { i, m ->
                             SegmentedButton(
@@ -193,6 +198,8 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
                     ActionRow("Два пальца вниз", s.twoFingerDown) { onChange(s.copy(twoFingerDown = it)) }
                     Text("Щипок двумя пальцами меняет размер шрифта", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SwitchRow("Вибрация при перелистывании", s.turnHaptic) { onChange(s.copy(turnHaptic = it)) }
+                    SwitchRow("Шелест страницы", s.turnSound) { onChange(s.copy(turnSound = it)) }
                     SwitchRow("Ночная тема по расписанию", s.autoNight) { onChange(s.copy(autoNight = it)) }
                     if (s.autoNight) Column {
                         Text("С %02d:00 до %02d:00".format(s.nightFrom, s.nightTo), style = MaterialTheme.typography.labelLarge)

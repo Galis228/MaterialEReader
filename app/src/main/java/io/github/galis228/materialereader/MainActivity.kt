@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity() {
                         CatalogScreen(onBack = { nav.popBackStack() }, onOpenBook = { id -> nav.navigate("reader/$id") }, initialQuery = e.arguments?.getString("q"))
                     }
                     composable("settings") { TabPage { AppSettingsScreen(onBack = { nav.popBackStack() }) } }
-                    composable("words") { TabPage { io.github.galis228.materialereader.ui.WordsScreen(onBack = { nav.popBackStack() }, onQuotes = { nav.navigate("quotes") }) } }
+                    composable("words") { TabPage { io.github.galis228.materialereader.ui.WordsScreen(onBack = { nav.popBackStack() }, onQuotes = { nav.navigate("quotes") }, onOpenAt = { id, b -> nav.navigate("reader/$id?b=$b&c=0") }) } }
                     composable("quotes") { io.github.galis228.materialereader.ui.QuotesScreen(onBack = { nav.popBackStack() }, onOpenAt = { id, b, c -> nav.navigate("reader/$id?b=$b&c=$c") }) }
                 }
                 }

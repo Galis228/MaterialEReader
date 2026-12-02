@@ -280,6 +280,16 @@ private fun BookReader(
     }
     val chapterIndex by remember(book) { derivedStateOf { book.chapters.indexOfLast { it.startBlock <= ctl.block }.coerceAtLeast(0) } }
     // «ИИ читает со мной»: the AI reads on as each chapter is finished
+    // a page turn you can feel (and, if chosen, hear); only when pages turn, not while scrolling
+    LaunchedEffect(settings.mode, settings.turnHaptic, settings.turnSound) {
+        if (settings.mode != ReadMode.PAGES || !(settings.turnHaptic || settings.turnSound)) return@LaunchedEffect
+        snapshotFlow { ctl.block to ctl.char }.drop(1).collect { TurnFeel.turn(ctx, settings.turnHaptic, settings.turnSound) }
+    }
+    // foreign words the book translates in its footnotes go to «Слова» (once per book)
+    LaunchedEffect(id) {
+        val n = runCatching { io.github.galis228.materialereader.data.FootnoteWords.collect(ctx, id, book, book.title) }.getOrDefault(0)
+        if (n > 0) android.widget.Toast.makeText(ctx, "Из сносок в словарь: ${n} ${if (n % 10 == 1 && n % 100 != 11) "слово" else if (n % 10 in 2..4 && n % 100 !in 12..14) "слова" else "слов"}", android.widget.Toast.LENGTH_SHORT).show()
+    }
     LaunchedEffect(chapterIndex) {
         if (!ctx.getSharedPreferences("ai_seen", 0).getBoolean("auto_$id", false)) return@LaunchedEffect
         kotlinx.coroutines.delay(4000)
@@ -346,20 +356,31 @@ private fun BookReader(
     val hlMap = remember(highlights) { highlights.groupBy { it.block } }
     // Long press on a word: select it (the selection can be stretched in the sheet)
     var selection by remember { mutableStateOf<IntRange?>(null) }
+    // the selection lives on the page: marked in the text, with handles and a small bar; «…» opens the full menu
+    var pageSel by remember { mutableStateOf<PageSel?>(null) }
+    val longPressView = LocalView.current
     val onLongPress: (Offset) -> Unit = { p ->
         if (!settings.simpleMode) hits.hitAt(p)?.let { h ->
             val text = book.blocks.getOrNull(h.block)?.text.orEmpty()
-            paragraph = h.block
-            selection = h.charAt(p)?.let { wordAt(text, it) } ?: text.indices
-            uiVisible = false; sheet = Sheet.SELECT
+            val k = h.charAt(p)
+            if (text.isNotBlank() && k != null) {
+                val w = wordAt(text, k)
+                paragraph = h.block
+                pageSel = PageSel(h.block, w.first, (w.last + 1).coerceAtMost(text.length))
+                uiVisible = false
+                runCatching { longPressView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
+            }
         }
     }
 
     // Tap on a footnote mark: show the note instead of turning the page
     var footnote by remember { mutableStateOf<Footnote?>(null) }
     var footnoteContext by remember { mutableStateOf("") }
+    /** Where the footnote mark is on the screen: the note opens as a bubble right there. */
+    var footnoteBox by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var footnoteForeign by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     // Turning the page closes an open footnote
-    LaunchedEffect(Unit) { snapshotFlow { ctl.block to ctl.char }.drop(1).collect { footnote = null } }
+    LaunchedEffect(Unit) { snapshotFlow { ctl.block to ctl.char }.drop(1).collect { footnote = null; if (settings.mode == ReadMode.PAGES) pageSel = null } }
     var returnTo by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     // Jump history: back and forward through places visited, like a browser
     val backStack = remember { androidx.compose.runtime.mutableStateListOf<Pair<Int, Int>>() }
@@ -422,10 +443,17 @@ private fun BookReader(
         footnote = findFootnote(book, block, ref)
         io.github.galis228.materialereader.data.Stats.get(appCtx).bump("footnote")
         footnoteContext = sentenceAround(text, ref.start until ref.end.coerceAtLeast(ref.start + 1))
+        footnoteBox = hits.piecesOf(block).firstNotNullOfOrNull { h -> h.boxOf(ref.start, ref.end)?.translate(h.rect.topLeft) }
+        footnoteForeign = footnote?.text?.let { t ->
+            io.github.galis228.materialereader.data.FootnoteWords.phraseBefore(text, ref.start)?.let { w ->
+                io.github.galis228.materialereader.data.FootnoteWords.parseNote(t, w)?.let { (tr, lang) -> Triple(w, tr, lang) }
+            }
+        }
         return true
     }
     val tapAt: (Offset) -> Boolean = tap@{ p ->
         if (footnote != null) { footnote = null; return@tap true } // a tap on the page closes the note panel
+        if (pageSel != null) { pageSel = null; return@tap true } // and a tap off the selection drops it
         if (uiVisible || sheet != null) return@tap false
         // Footnote marks are tiny: take the closest one within reach of the finger, even if the tap
         // landed between lines or just outside the paragraph.
@@ -550,14 +578,50 @@ private fun BookReader(
             }
         }
 
-        AnimatedVisibility(footnote != null && !uiVisible, Modifier.align(Alignment.BottomCenter),
+        // the selection on the page, its handles and its bar
+        pageSel?.takeIf { sheet == null }?.let { ps ->
+            val bt = book.blocks.getOrNull(ps.block)?.text.orEmpty()
+            PageSelectionLayer(ps, hits, bt, colors, scrollOffset, id, book.title, hlMap[ps.block].orEmpty(),
+                onChange = { pageSel = it },
+                onHighlight = { col ->
+                    scope.launch {
+                        hlMap[ps.block].orEmpty().filter { it.whole || (it.start < ps.end && ps.start < it.end) }.forEach { library.removeHighlight(id, it.createdAt) }
+                        library.putHighlight(id, io.github.galis228.materialereader.data.Highlight(ps.block, col, "", System.currentTimeMillis(), ps.start, ps.end))
+                    }
+                    pageSel = null
+                },
+                onRemoveHighlight = {
+                    scope.launch { hlMap[ps.block].orEmpty().filter { it.whole || (it.start < ps.end && ps.start < it.end) }.forEach { library.removeHighlight(id, it.createdAt) } }
+                    pageSel = null
+                },
+                onMore = { paragraph = ps.block; selection = ps.start until ps.end; pageSel = null; sheet = Sheet.SELECT },
+                onClose = { pageSel = null })
+        }
+        BackHandler(enabled = pageSel != null) { pageSel = null }
+        // reading ruler over the text, under the panels
+        val ruler = remember(settings.ruler) { RulerCfg.of(settings.ruler) }
+        if (ruler.on && sheet == null) {
+            val lh = with(LocalDensity.current) { (settings.fontSize * settings.lineHeight).sp.toPx() }
+            ReadingRulerOverlay(ruler, lh, colors.isDark, { p -> onSettings(settings.copy(ruler = ruler.copy(pos = p).json())) })
+        }
+        // the note opens as a bubble next to its mark (below it, or above when the mark is low on the screen)
+        val fBox = footnoteBox
+        if (fBox != null) FootnoteBubble(footnote != null && !uiVisible, fBox, colors) {
+            var shown by remember { mutableStateOf<Footnote?>(null) }
+            footnote?.let { shown = it }
+            shown?.let { n ->
+                FootnotePanel(n, footnoteContext, book.title, colors, id, ctl.block,
+                    onGo = { b -> returnTo = ctl.block to ctl.char; footnote = null; go(b, 0) },
+                    onDismiss = { footnote = null }, foreign = footnoteForeign, bubble = true)
+            }
+        } else AnimatedVisibility(footnote != null && !uiVisible, Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             var shown by remember { mutableStateOf<Footnote?>(null) }
             footnote?.let { shown = it } // keep the content while the panel slides away
             shown?.let { n ->
                 FootnotePanel(n, footnoteContext, book.title, colors, id, ctl.block,
                     onGo = { b -> returnTo = ctl.block to ctl.char; footnote = null; go(b, 0) },
-                    onDismiss = { footnote = null })
+                    onDismiss = { footnote = null }, foreign = footnoteForeign)
             }
         }
         BackHandler(enabled = footnote != null) { footnote = null }

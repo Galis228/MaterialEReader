@@ -68,6 +68,12 @@ data class ReaderSettings(
     val bionic: Boolean = false,
     /** Switch to the night theme from 21:00 to 7:00. */
     val autoNight: Boolean = false,
+    /** A light tick of vibration on each page turn. */
+    val turnHaptic: Boolean = true,
+    /** A quiet paper sound on each page turn. */
+    val turnSound: Boolean = false,
+    /** Reading ruler: a band over the lines being read (JSON of [io.github.galis228.materialereader.ui.RulerCfg]); "" = off. */
+    val ruler: String = "",
     /** Night theme schedule, hours 0–23: from [nightFrom] to [nightTo]. */
     val nightFrom: Int = 21,
     val nightTo: Int = 7,
@@ -144,6 +150,9 @@ class SettingsRepo(private val ctx: Context) {
         val hyph = booleanPreferencesKey("hyphenate")
         val bionic = booleanPreferencesKey("bionic")
         val autoNight = booleanPreferencesKey("auto_night")
+        val turnHaptic = booleanPreferencesKey("turn_haptic")
+        val turnSound = booleanPreferencesKey("turn_sound")
+        val ruler = androidx.datastore.preferences.core.stringPreferencesKey("ruler")
         val nightFrom = androidx.datastore.preferences.core.intPreferencesKey("night_from")
         val nightTo = androidx.datastore.preferences.core.intPreferencesKey("night_to")
         val oneHand = booleanPreferencesKey("one_hand")
@@ -196,6 +205,7 @@ class SettingsRepo(private val ctx: Context) {
             hyphenate = this[K.hyph] ?: d.hyphenate,
             bionic = this[K.bionic] ?: d.bionic,
             autoNight = this[K.autoNight] ?: d.autoNight,
+            turnHaptic = this[K.turnHaptic] ?: d.turnHaptic, turnSound = this[K.turnSound] ?: d.turnSound, ruler = this[K.ruler] ?: d.ruler,
             nightFrom = this[K.nightFrom] ?: d.nightFrom, nightTo = this[K.nightTo] ?: d.nightTo,
             oneHand = this[K.oneHand] ?: d.oneHand,
             bilingual = this[K.bilingual] ?: d.bilingual,
@@ -246,7 +256,7 @@ class SettingsRepo(private val ctx: Context) {
             it[K.comicView] = s.comicView.name; it[K.comicCrop] = s.comicCrop; it[K.comicContrast] = s.comicContrast; it[K.comicNext] = s.comicAutoNext
             it[K.bright] = s.brightness; it[K.warm] = s.warmth
             it[K.textColor] = s.textColor; it[K.bgColor] = s.bgColor; it[K.simple] = s.simpleMode
-            it[K.hyph] = s.hyphenate; it[K.bionic] = s.bionic; it[K.autoNight] = s.autoNight; it[K.nightFrom] = s.nightFrom; it[K.nightTo] = s.nightTo; it[K.oneHand] = s.oneHand
+            it[K.hyph] = s.hyphenate; it[K.bionic] = s.bionic; it[K.autoNight] = s.autoNight; it[K.turnHaptic] = s.turnHaptic; it[K.turnSound] = s.turnSound; it[K.ruler] = s.ruler; it[K.nightFrom] = s.nightFrom; it[K.nightTo] = s.nightTo; it[K.oneHand] = s.oneHand
             it[K.bilingual] = s.bilingual; it[K.lpm] = s.autoScrollLpm; it[K.ambient] = s.ambient.name
             it[K.ambientVol] = s.ambientVolume; it[K.bedtime] = s.bedtimeMinutes
             it[K.dropCap] = s.dropCap; it[K.noSpoilers] = s.noSpoilers; it[K.zones] = s.tapZones.joinToString(",") { a -> a.name }
