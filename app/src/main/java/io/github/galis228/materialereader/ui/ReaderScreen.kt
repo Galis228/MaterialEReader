@@ -86,6 +86,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -200,7 +202,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {},
                 id = id, book = st.book, startBlock = startAt?.first ?: entry?.position ?: 0, startOffset = if (startAt != null) 0 else entry?.offset ?: 0,
                 startChar = startAt?.second ?: entry?.charPos ?: 0, settings = s, colors = colors, onSettings = onSettings, onBack = onBack, onAppSettings = onAppSettings,
                 onAiTool = onAiTool, onAiHub = onAiHub, lastOpenedAt = entry?.lastOpenedAt ?: 0L,
-                perBook = bookPrefs.isNotBlank(), onPerBook = onPerBook,
+                perBook = bookPrefs.isNotBlank(), onPerBook = onPerBook, onOpenBook = onOpenBook,
             )
         }
     }
@@ -238,7 +240,7 @@ private fun BookReader(
     settings: ReaderSettings, colors: PageColors,
     onSettings: (ReaderSettings) -> Unit, onBack: () -> Unit, onAppSettings: () -> Unit,
     onAiTool: (tool: String, focus: String?, from: Int?, to: Int?) -> Unit = { _, _, _, _ -> }, onAiHub: () -> Unit = {}, lastOpenedAt: Long = 0L,
-    perBook: Boolean = false, onPerBook: (Boolean) -> Unit = {},
+    perBook: Boolean = false, onPerBook: (Boolean) -> Unit = {}, onOpenBook: (String) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val library = Library.get(ctx)
@@ -668,6 +670,16 @@ private fun BookReader(
                 onClose = { pageSel = null })
         }
         BackHandler(enabled = pageSel != null) { pageSel = null }
+        // the end of the book: the next volume of the series, or «is there a sequel?»
+        val atEnd = book.blocks.size > 20 && ctl.block >= book.blocks.size - 2 && ctl.sliderValue >= ctl.sliderMax * 0.97f
+        val endPrefs = remember { ctx.getSharedPreferences("end_of_book", 0) }
+        var endClosed by remember(id) { mutableStateOf(endPrefs.getBoolean(id, false)) }
+        AnimatedVisibility(atEnd && !endClosed && !uiVisible && sheet == null && footnote == null, Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            ReaderMenuTheme(colors.isDark) {
+                EndOfBookCard(id, onOpenBook) { endClosed = true; endPrefs.edit().putBoolean(id, true).apply() }
+            }
+        }
         // reading ruler over the text, under the panels
         if (rulerCfg.on && sheet == null) {
             ReadingRulerOverlay(rulerCfg, rulerLineH, colors.isDark, rulerPos,
@@ -1424,3 +1436,66 @@ private fun Modifier.twoFingers(swipes: Boolean, onPinch: (Float) -> Unit, onPin
             if (mode == 2) onSwipe(dy < 0)
         }
     }
+
+
+/** At the last page: read the next volume straight on, or say which book continues this one (it becomes the next volume). */
+@Composable
+private fun EndOfBookCard(id: String, onOpenBook: (String) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val library = remember { Library.get(ctx) }
+    val books by library.books.collectAsState()
+    val me = books.firstOrNull { it.id == id } ?: return
+    val next = remember(books) { library.nextInSeries(id) }
+    var picking by remember { mutableStateOf(false) }
+    androidx.compose.material3.Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), shape = RoundedCornerShape(28.dp),
+        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 10.dp) {
+        Column(Modifier.padding(18.dp, 14.dp, 10.dp, 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (next != null) "Дальше по серии" else "Книга закончилась. Есть продолжение?", Modifier.weight(1f),
+                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Clear, "Закрыть") }
+            }
+            if (next != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                BookCover(next, Modifier.width(40.dp).height(60.dp), corner = 4.dp, titleSize = 6)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(next.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text("серия «${me.series}»", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+                }
+                androidx.compose.material3.Button(onClick = { onClose(); onOpenBook(next.id) }) { Text("Читать") }
+            } else Row(Modifier.padding(top = 6.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = { picking = true }) { Text("Выбрать продолжение") }
+                androidx.compose.material3.TextButton(onClick = onClose) { Text("Нет") }
+            }
+        }
+    }
+    if (picking) {
+        var q by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(onDismissRequest = { picking = false }, title = { Text("Какая книга дальше?") }, text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Название или автор") })
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp).padding(top = 8.dp)) {
+                    // the same author first: the sequel is most likely theirs
+                    val list = books.filter { it.id != id && !it.isComic && !it.hidden && (q.isBlank() || it.title.contains(q, true) || it.author.contains(q, true)) }
+                        .sortedWith(compareByDescending<io.github.galis228.materialereader.data.BookEntry> { it.author.isNotBlank() && it.author == me.author }.thenBy { it.title })
+                    items(list.size) { i ->
+                        val b = list[i]
+                        Row(Modifier.fillMaxWidth().clickable {
+                            picking = false
+                            scope.launch {
+                                if (me.series.isNotBlank()) library.setSeries(me.series, library.seriesBooks(me.series).map { it.id }.filter { it != b.id } + b.id)
+                                else library.setSeries(io.github.galis228.materialereader.data.SeriesGuess.nameFor(listOf(me, b)), listOf(me.id, b.id))
+                            }
+                        }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BookCover(b, Modifier.width(30.dp).height(45.dp), corner = 3.dp, titleSize = 5)
+                            Column(Modifier.padding(start = 10.dp)) {
+                                Text(b.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (b.author.isNotBlank()) Text(b.author, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { androidx.compose.material3.TextButton(onClick = { picking = false }) { Text("Отмена") } })
+    }
+}

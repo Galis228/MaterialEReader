@@ -298,6 +298,29 @@ class Library private constructor(private val ctx: Context) {
         }
     }
 
+    /**
+     * One book dropped on another (or on a series): they become one series. A book on a series joins its end;
+     * two loose books make a new series in story order. Returns the series name, or null if nothing changed.
+     */
+    suspend fun joinBooks(sourceId: String, target: String): String? {
+        val src = entry(sourceId) ?: return null
+        val targetSeries = if (target.startsWith("s:")) target.drop(2) else entry(target)?.series.orEmpty()
+        if (targetSeries.isNotBlank()) {
+            if (src.series.equals(targetSeries, true)) return null
+            val order = seriesBooks(targetSeries).map { it.id } + sourceId
+            setSeries(seriesBooks(targetSeries).firstOrNull()?.series ?: targetSeries, order)
+            return targetSeries
+        }
+        val other = entry(target) ?: return null
+        if (other.id == sourceId) return null
+        // a book already in a series brings the loose one into it
+        if (src.series.isNotBlank()) { setSeries(src.series, seriesBooks(src.series).map { it.id } + other.id); return src.series }
+        val pair = SeriesGuess.smartOrder(listOf(other, src))
+        val name = SeriesGuess.nameFor(pair)
+        setSeries(name, pair.map { it.id })
+        return name
+    }
+
     /** The next volume or chapter of the same series, for reading straight on. */
     fun nextInSeries(id: String): BookEntry? {
         val e = entry(id) ?: return null

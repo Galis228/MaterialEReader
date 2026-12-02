@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SeriesEditorSheet(startIds: Collection<String>, onDismiss: () -> Unit) {
+fun SeriesEditorSheet(startIds: Collection<String>, onOpenBook: ((String) -> Unit)? = null, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val library = remember { Library.get(ctx) }
@@ -45,12 +45,13 @@ fun SeriesEditorSheet(startIds: Collection<String>, onDismiss: () -> Unit) {
     val start = remember { books.filter { it.id in startIds } }
     // the series these books already belong to (the most common one), and all its other books
     val existing = remember { start.map { it.series.trim() }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "" }
-    var name by remember { mutableStateOf(existing.ifBlank { guessName(start) }) }
+    var name by remember { mutableStateOf(existing.ifBlank { io.github.galis228.materialereader.data.SeriesGuess.nameFor(start) }) }
+    // a series that exists is edited in place: every change is kept at once; a new one is a short card with «Готово»
+    val live = existing.isNotBlank()
+    var expanded by remember { mutableStateOf(live) }
     val order = remember {
         val inSeries = if (existing.isBlank()) emptyList() else library.seriesBooks(existing).map { it.id }
-        val rest = start.filter { it.id !in inSeries }.sortedWith { a, b ->
-            if (a.seriesIndex > 0f && b.seriesIndex > 0f) a.seriesIndex.compareTo(b.seriesIndex) else NaturalOrder.compare(a.title, b.title)
-        }.map { it.id }
+        val rest = io.github.galis228.materialereader.data.SeriesGuess.smartOrder(start.filter { it.id !in inSeries }).map { it.id }
         mutableStateListOf(*(inSeries + rest).toTypedArray())
     }
     val removed = remember { mutableStateListOf<String>() }
@@ -59,11 +60,24 @@ fun SeriesEditorSheet(startIds: Collection<String>, onDismiss: () -> Unit) {
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val rowPx = with(LocalDensity.current) { 76.dp.toPx() }
     val others = remember(existing) { library.allSeries().keys.filter { !it.equals(existing, true) } }
+    if (live) LaunchedEffect(Unit) {
+        snapshotFlow { order.toList() to removed.toList() }.collect { (o, r) -> if (o.isNotEmpty()) library.setSeries(existing, o, r.filter { it !in o }) }
+    }
+    fun finish() {
+        val ids = order.toList(); val rm = removed.filter { it !in ids }
+        scope.launch {
+            if (live && !name.trim().equals(existing, true) && name.isNotBlank()) library.setSeries(name, ids, rm)
+            else if (!live) library.setSeries(name, ids, rm)
+            io.github.galis228.materialereader.ai.IntelRepo.get(ctx).touch()
+        }
+        if (!live) Toast.makeText(ctx, "Серия «${name.trim()}»: ${ids.size} " + if (ids.size % 10 == 1 && ids.size % 100 != 11) "книга" else if (ids.size % 10 in 2..4 && ids.size % 100 !in 12..14) "книги" else "книг", Toast.LENGTH_SHORT).show()
+        onDismiss()
+    }
 
-    XSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    XSheet(onDismissRequest = { if (live) finish() else onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
-            Text(if (existing.isBlank()) "Новая серия" else "Серия", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
-            Text("Расставь книги так, как идут события по хронологии. ИИ будет помнить прошлые тома, когда читает следующий.",
+            Text(if (live) "Серия · ${order.size} " + (if (order.size in 2..4) "книги" else "книг") else "Новая серия", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
+            Text(if (live) "Порядок — как идут события. Перетаскивай книги, изменения сохраняются сразу." else "Название и порядок я подобрал сам. Всё верно — жми «Готово».",
                 Modifier.padding(20.dp, 4.dp, 20.dp, 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp), label = { Text("Название серии") }, singleLine = true)
             if (others.isNotEmpty()) Row(Modifier.padding(start = 16.dp, top = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -74,6 +88,20 @@ fun SeriesEditorSheet(startIds: Collection<String>, onDismiss: () -> Unit) {
                         library.seriesBooks(s).map { it.id }.filter { it !in order }.reversed().forEach { order.add(0, it) }
                     }, label = { Text(s, maxLines = 1) }) }
                 }
+            }
+            if (!expanded) {
+                Column(Modifier.padding(20.dp, 14.dp, 20.dp, 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    order.forEachIndexed { i, id ->
+                        val b = books.firstOrNull { it.id == id } ?: return@forEachIndexed
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${i + 1}.", Modifier.width(26.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text(b.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(0.dp)) { Text("Не тот порядок? Изменить") }
+                }
+                Button(onClick = { finish() }, enabled = name.isNotBlank() && order.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(20.dp, 8.dp, 20.dp, 0.dp).height(52.dp)) { Text("Готово") }
+                return@Column
             }
             Row(Modifier.padding(20.dp, 12.dp, 12.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Порядок · ${order.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -114,9 +142,11 @@ fun SeriesEditorSheet(startIds: Collection<String>, onDismiss: () -> Unit) {
                                 Text("${i + 1}", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                             }
                             BookCover(b, Modifier.padding(start = 10.dp).width(36.dp).height(54.dp), corner = 4.dp, titleSize = 6)
-                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            Column(Modifier.weight(1f).padding(horizontal = 10.dp).then(if (onOpenBook != null) Modifier.clickable { onDismiss(); onOpenBook(b.id) } else Modifier)) {
                                 Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                if (b.author.isNotBlank()) Text(b.author, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (onOpenBook != null) Text(when { b.finished -> "прочитана"; b.started -> "${(b.progress * 100).toInt()}% · читать"; else -> "читать" },
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                else if (b.author.isNotBlank()) Text(b.author, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column {
                                 IconButton(onClick = { if (i > 0) { order.removeAt(i); order.add(i - 1, id) } }, Modifier.size(32.dp), enabled = i > 0) { Icon(Icons.Rounded.KeyboardArrowUp, "Раньше") }
@@ -133,31 +163,12 @@ fun SeriesEditorSheet(startIds: Collection<String>, onDismiss: () -> Unit) {
                     Toast.makeText(ctx, "Серия «$existing» распущена", Toast.LENGTH_SHORT).show(); onDismiss()
                 }) { Text("Распустить", color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Отмена") }
-                Button(enabled = name.isNotBlank() && order.size >= 1, onClick = {
-                    val ids = order.toList(); val rm = removed.filter { it !in ids }
-                    scope.launch {
-                        library.setSeries(name, ids, rm)
-                        io.github.galis228.materialereader.ai.IntelRepo.get(ctx).touch()
-                    }
-                    Toast.makeText(ctx, "Серия «${name.trim()}»: ${ids.size} " + if (ids.size % 10 == 1 && ids.size % 100 != 11) "книга" else if (ids.size % 10 in 2..4 && ids.size % 100 !in 12..14) "книги" else "книг", Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                }) { Text("Сохранить") }
+                if (!live) TextButton(onClick = onDismiss) { Text("Отмена") }
+                Button(enabled = name.isNotBlank() && order.size >= 1, onClick = { finish() }) { Text("Готово") }
             }
         }
     }
     if (adding) AddBooksDialog(books.filter { it.id !in order && !it.isComic }, onDismiss = { adding = false }) { picked -> order.addAll(picked); removed.removeAll(picked); adding = false }
-}
-
-/** A name for a new series from its books: the title they share, or the author. */
-private fun guessName(books: List<BookEntry>): String {
-    if (books.isEmpty()) return ""
-    val titles = books.map { it.title.trim() }
-    var p = titles.first()
-    titles.drop(1).forEach { t -> while (p.isNotEmpty() && !t.startsWith(p, true)) p = p.dropLast(1) }
-    p = p.trimEnd(' ', '.', ':', '-', '—', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '(', ',').trim()
-    if (p.length >= 3 && books.size > 1) return p
-    return books.map { it.author }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.let { "Книги: $it" } ?: ""
 }
 
 @Composable

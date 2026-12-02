@@ -175,6 +175,20 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
     val layout = st?.libraryLayout ?: io.github.galis228.materialereader.data.LibraryLayout.TABS
     val selecting = selected.isNotEmpty()
     var seriesFor by remember { mutableStateOf<Set<String>?>(null) }
+    // series: books dragged onto each other, stacks, and the series the library notices by itself
+    val drag = remember { BookDrag() }
+    var seriesPage by remember { mutableStateOf<String?>(null) }
+    var stacks by remember { mutableStateOf(prefs.getBoolean("stacks", true)) }
+    var seriesNo by remember { mutableStateOf(prefs.getStringSet("series_no", emptySet())!!.toSet()) }
+    fun joined(name: String?) {
+        if (name == null) return
+        scope.launch {
+            val ids = library.seriesBooks(name).map { it.id }
+            val r = snackbar.showSnackbar("Серия «$name»: ${ids.size} " + (if (ids.size in 2..4) "книги" else "книг"), actionLabel = "Изменить", duration = androidx.compose.material3.SnackbarDuration.Long)
+            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) seriesPage = name
+        }
+    }
+    val onDropBook: (String, String) -> Unit = { src, target -> scope.launch { joined(library.joinBooks(src, target)) } }
     BackHandler(enabled = selecting) { selected = emptySet() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -244,8 +258,10 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
     // a shelf that was renamed or deleted can't stay picked
     LaunchedEffect(shelves) { (pick as? Pick.S)?.let { if (it.name !in shelves) pick = Pick.F(Filter.ALL) } }
 
+    val suggestions = remember(books, seriesNo) { io.github.galis228.materialereader.data.SeriesGuess.suggestions(books, seriesNo) }
     val open: (BookEntry) -> Unit = { b -> if (selecting) selected = if (b.id in selected) selected - b.id else selected + b.id else onOpen(b.id) }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
@@ -316,6 +332,12 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
                     confirmButton = { TextButton(onClick = { ask = false; scope.launch { val n = library.removeDuplicates(); snackbar.showSnackbar("Убрано копий: $n") } }) { Text("Убрать") } },
                     dismissButton = { TextButton(onClick = { ask = false }) { Text("Отмена") } })
             }
+            if (!simple && !selecting) suggestions.firstOrNull()?.let { sg ->
+                val bs = sg.ids.mapNotNull { id -> books.firstOrNull { it.id == id } }
+                SeriesSuggestionCard(sg.name, bs, suggestions.size - 1,
+                    onJoin = { scope.launch { library.setSeries(sg.name, sg.ids); joined(sg.name) } },
+                    onNo = { seriesNo = seriesNo + sg.key; prefs.edit().putStringSet("series_no", seriesNo).apply() })
+            }
             // ---- Tabs layout: shelves as scrollable tabs ----
             if (layout == io.github.galis228.materialereader.data.LibraryLayout.TABS && !simple) {
                 val tabs = buildList<Pair<Pick, String>> {
@@ -361,6 +383,9 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
                         Text(if (wishMode) "${wishes.size} в списке" else booksWord(shown.size), style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                         (pick as? Pick.S)?.let { sh -> ShelfMenuButton(sh.name, onDeleted = { pick = Pick.F(Filter.ALL) }, onRenamed = { pick = Pick.S(it) }) }
+                        if (!wishMode && view != View.LIST) IconButton(onClick = { stacks = !stacks; prefs.edit().putBoolean("stacks", stacks).apply() }) {
+                            Icon(Icons.Rounded.CollectionsBookmark, if (stacks) "Серии по книгам" else "Серии стопками", tint = if (stacks) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         if (!wishMode) SortViewButtons(sort, view, onSort = { sort = it; prefs.edit().putString("sort", it.name).apply() },
                             onView = { view = it; prefs.edit().putString("view", it.name).apply() })
                     }
@@ -371,8 +396,26 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
                     Text(if (pick is Pick.S) "На этой полке пока пусто — долгое нажатие на книгу → «Полки» или «Выбрать»" else "Здесь пока пусто",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp), textAlign = TextAlign.Center)
                 }
-                if (!wishMode) items(shown, key = { it.id }) { b ->
-                    val mod = Modifier.combinedClickable(onClick = { open(b) }, onLongClick = { if (selecting) open(b) else menuFor = b })
+                // a series of two or more books here is one stack (unless picking books)
+                val cells: List<Any> = if (stacks && !selecting && view != View.LIST && !wishMode) buildList {
+                    val bySeries = shown.filter { it.series.isNotBlank() }.groupBy { it.series.lowercase() }
+                    val done = HashSet<String>()
+                    shown.forEach { b ->
+                        val k = b.series.lowercase()
+                        if (b.series.isBlank() || (bySeries[k]?.size ?: 0) < 2) add(b)
+                        else if (done.add(k)) add(b.series to library.seriesBooks(b.series).filter { m -> bySeries.getValue(k).any { it.id == m.id } })
+                    }
+                } else shown
+                if (!wishMode) items(cells, key = { c -> if (c is BookEntry) c.id else "s:" + (c as Pair<*, *>).first }) { c ->
+                    if (c !is BookEntry) {
+                        @Suppress("UNCHECKED_CAST") val (name, members) = c as Pair<String, List<BookEntry>>
+                        SeriesStack(name, members, Modifier.dropPlace("s:$name", drag)
+                            .bookGestures("s:$name", null, drag, false, onTap = { seriesPage = name }, onLong = { seriesPage = name }, onDrop = onDropBook))
+                        return@items
+                    }
+                    val b = c
+                    val mod = Modifier.dropPlace(b.id, drag).bookGestures(b.id, b, drag, draggable = !selecting,
+                        onTap = { open(b) }, onLong = { if (selecting) open(b) else menuFor = b }, onDrop = onDropBook)
                     val sel = b.id in selected
                     if (view == View.LIST) { ListRow(b, mod.then(selectedMark(sel))); return@items }
                     Column(mod) {
@@ -401,6 +444,15 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
             }
         }
     }
+    // the book being dragged, over everything
+    BookDragLayer(drag) { over ->
+        when {
+            over == null -> "Отпусти на другой книге — будет серия"
+            over.startsWith("s:") -> "В серию «${over.drop(2)}»"
+            else -> books.firstOrNull { it.id == over }?.let { t -> if (t.series.isNotBlank()) "В серию «${t.series}»" else "Серия с «${t.title}»" } ?: ""
+        }
+    }
+    }
 
     if (showSheet) ShowSheet(
         pick = pick, home = rowsHome, sort = sort, view = view, shelves = shelves, visible = visible, wishes = wishes.size, hasHidden = hasHidden,
@@ -416,6 +468,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         shelfPickFor = null; selected = emptySet()
     }) { shelfPickFor = null } }
     seriesFor?.let { ids -> SeriesEditorSheet(ids) { seriesFor = null; selected = emptySet() } }
+    seriesPage?.let { name -> SeriesEditorSheet(library.seriesBooks(name).map { it.id }, onOpenBook = onOpen) { seriesPage = null } }
 
     menuFor?.let { b ->
         // keep the sheet showing fresh data (cover, read mark) for the same book
