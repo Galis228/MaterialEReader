@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PersonSearch
@@ -123,7 +124,6 @@ fun SelectionSheet(
     /** Chosen by hand when the automatic guess was wrong. */
     var forced by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
-    val maxText = (LocalConfiguration.current.screenHeightDp * 0.22f).dp
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
 
     fun highlight(color: Int) {
@@ -200,7 +200,7 @@ fun SelectionSheet(
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistChip(onClick = { translate() }, label = { Text("Перевести") }, leadingIcon = { Icon(Icons.Rounded.Translate, null, Modifier.size(18.dp)) })
-                AssistChip(onClick = { explain() }, label = { Text("Значение") }, leadingIcon = { Icon(Icons.Rounded.MenuBook, null, Modifier.size(18.dp)) })
+                AssistChip(onClick = { explain() }, label = { Text("Значение") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, null, Modifier.size(18.dp)) })
                 AssistChip(onClick = {
                     scope.launch {
                         val l = lang ?: Translate.detect(selected)

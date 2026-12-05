@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -81,7 +82,7 @@ fun PageAnalysisScreen(bookId: String, from: Int, to: Int, mode0: String?, onBac
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
     ToolScaffold("Разбор страницы", entry?.title ?: "", "tool-page", onBack, actions = {
         LookButton("page", bookId)
-        IconButton(onClick = { showText = !showText }) { Icon(if (showText) Icons.Rounded.VisibilityOff else Icons.Rounded.Notes, "Текст страницы") }
+        IconButton(onClick = { showText = !showText }) { Icon(if (showText) Icons.Rounded.VisibilityOff else Icons.AutoMirrored.Rounded.Notes, "Текст страницы") }
     }) {
         if (look > 0) {
             Row(Modifier.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {

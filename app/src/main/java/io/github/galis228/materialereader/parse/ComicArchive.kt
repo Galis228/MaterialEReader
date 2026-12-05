@@ -14,8 +14,13 @@ class ComicArchive private constructor(
     private val closer: () -> Unit,
 ) : Closeable {
 
-    @Synchronized fun page(i: Int): ByteArray = reader(pages[i])
-    override fun close() = closer()
+    private var closed = false
+
+    /** A page's image. After [close] (the reader left while a page was still loading) it fails instead of touching a closed file. */
+    @Synchronized fun page(i: Int): ByteArray { check(!closed) { "Комикс закрыт" }; return reader(pages[i]) }
+
+    /** Waits for a page being read, then closes once: a PDF renderer used after closing would crash the app. */
+    @Synchronized override fun close() { if (!closed) { closed = true; runCatching { closer() } } }
 
     companion object {
         private val imageExt = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif")
@@ -82,19 +87,6 @@ class ComicArchive private constructor(
             val map = runCatching { File(dir, ".names").readLines().filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') } }.getOrDefault(emptyMap())
             if (map.isEmpty()) error("В архиве нет изображений")
             return ComicArchive(map.keys.sortedWith(NaturalOrder), { n -> File(dir, map.getValue(n)).readBytes() }, {})
-        }
-
-        /** Images (already in order) packed into a plain CBZ, for folders of manga pages. */
-        fun zipImages(images: List<Pair<String, ByteArray>>): ByteArray {
-            val bos = ByteArrayOutputStream()
-            java.util.zip.ZipOutputStream(bos).use { z ->
-                z.setLevel(0)
-                images.forEachIndexed { i, (name, bytes) ->
-                    z.putNextEntry(java.util.zip.ZipEntry("%05d_".format(i) + name.substringAfterLast('/')))
-                    z.write(bytes); z.closeEntry()
-                }
-            }
-            return bos.toByteArray()
         }
 
         /** ComicInfo.xml of a CBZ: Series, Number, Title, Writer, Manga («YesAndRightToLeft» = read right to left). */

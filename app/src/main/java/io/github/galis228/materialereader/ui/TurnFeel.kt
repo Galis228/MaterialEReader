@@ -29,9 +29,13 @@ object TurnFeel {
             else @Suppress("DEPRECATION") (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
         if (!v.hasVibrator()) return@runCatching
         // the Pixel's motor plays crisp primitives; a light «tick» feels like paper, not a phone buzz
-        val e = if (v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK))
-            VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f).compose()
-        else VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        val e = when {
+            Build.VERSION.SDK_INT >= 30 && v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) ->
+                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f).compose()
+            Build.VERSION.SDK_INT >= 29 -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+            // older phones: a very short, soft pulse
+            else -> VibrationEffect.createOneShot(12, 60)
+        }
         v.vibrate(e)
     }
 

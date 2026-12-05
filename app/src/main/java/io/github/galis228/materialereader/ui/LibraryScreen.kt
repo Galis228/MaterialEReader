@@ -130,7 +130,6 @@ private enum class View(val label: String, val icon: androidx.compose.ui.graphic
     GRID("Сетка", Icons.Rounded.GridView), LIST("Список", Icons.AutoMirrored.Rounded.ViewList), LARGE("Большие обложки", Icons.Rounded.ViewAgenda),
 }
 
-private const val WPM = 200
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 /** What the library shows: a filter, a shelf, or the hidden shelf. */
@@ -677,26 +676,6 @@ private fun ContinueCard(b: BookEntry, onRead: () -> Unit) {
 }
 
 @Composable
-private fun StatsRow(books: List<BookEntry>) {
-    val hours = books.sumOf { it.readingMillis } / 3_600_000.0
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stat("${books.size}", "в библиотеке", Modifier.weight(1f))
-        Stat("${books.count { it.finished }}", "прочитано", Modifier.weight(1f))
-        Stat(if (hours < 10) "%.1f".format(hours) else "${hours.roundToInt()}", "часов чтения", Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun Stat(value: String, label: String, modifier: Modifier) {
-    Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Column(Modifier.padding(12.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
 private fun EmptyLibrary(onAdd: () -> Unit, onCatalog: () -> Unit, onSettings: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -717,7 +696,6 @@ fun formatMinutes(min: Int): String = when {
     else -> "~${min / 60} ч ${min % 60} мин"
 }
 
-private const val HIDDEN_SHELF = "\u0000hidden"
 
 /** Books of one series stand together, in series order, where the first of them would be. */
 private fun groupSeries(list: List<BookEntry>): List<BookEntry> {

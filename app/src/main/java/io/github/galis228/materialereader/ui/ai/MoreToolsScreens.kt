@@ -138,7 +138,7 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
         val old = st.key in setOf("renaissance", "medieval", "ancient", "east", "fantasy", "victorian", "postapoc")
         // a book with a port or the sea gets the sea along the bottom of the map instead of a river through it
         val seaside = st.water != null && (PlaceKind.PORT in kindSet || PlaceKind.SHIP in kindSet || places.any { p -> MapDecor.kindOf(p.name, "") == PlaceKind.WATER && Regex("мор|океан|залив|sea|ocean|bay", RegexOption.IGNORE_CASE).containsMatchIn(p.name) })
-        val bookTitle = bc?.entry?.title.orEmpty()
+        val bookTitle = bc.entry.title
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp, 6.dp).clip(RoundedCornerShape(24.dp)).background(st.paper)) {

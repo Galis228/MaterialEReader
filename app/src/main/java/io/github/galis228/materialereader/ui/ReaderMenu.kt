@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -67,11 +70,11 @@ import kotlin.math.roundToInt
 enum class RPane(val title: String, val icon: ImageVector) {
     TEXT("Текст и вид", Icons.Rounded.TextFields),
     LIGHT("Свет", Icons.Rounded.LightMode),
-    PAGE("Страница", Icons.Rounded.Article),
+    PAGE("Страница", Icons.AutoMirrored.Rounded.Article),
     RULER("Линейка", Icons.Rounded.Straighten),
     AUTO("Автолистание", Icons.Rounded.PlayArrow),
     SLEEP("Сон", Icons.Rounded.Bedtime),
-    SOUND("Звук и отклик", Icons.Rounded.VolumeUp),
+    SOUND("Звук и отклик", Icons.AutoMirrored.Rounded.VolumeUp),
     TRANSLATE("Перевод", Icons.Rounded.Translate),
     CONTROL("Управление", Icons.Rounded.Tune),
 }
@@ -196,7 +199,7 @@ fun ReaderPaneContent(p: RPane, s: ReaderSettings, onChange: (ReaderSettings) ->
                     Text(if (acts.sleepOn) "  Отменить таймер" else "  Начать: ${s.bedtimeMinutes} мин")
                 }
                 if (!acts.sleepOn) OutlinedButton(onClick = acts.onSleepChapter, Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.MenuBook, null)
+                    Icon(Icons.AutoMirrored.Rounded.MenuBook, null)
                     Text("  Дочитать главу и уснуть")
                 }
                 LabeledSlider("Таймер «перед сном»", s.bedtimeMinutes.toFloat(), 5f..60f, { "${it.roundToInt()} мин" }) { onChange(s.copy(bedtimeMinutes = (it / 5).roundToInt() * 5)) }
@@ -255,7 +258,7 @@ fun ReaderShade(
         QTile(RPane.RULER, "Линейка", Icons.Rounded.Straighten, ruler.on, if (ruler.on) ruler.style.title else "Выкл") { onChange(s.copy(ruler = ruler.copy(on = !ruler.on).json())) },
         QTile(RPane.AUTO, "Автолистание", Icons.Rounded.PlayArrow, acts.autoOn, if (acts.autoOn) "Идёт · ${s.autoScrollLpm.roundToInt()} стр/мин" else "Выкл", acts.onAuto),
         QTile(RPane.SLEEP, "Сон", Icons.Rounded.Bedtime, acts.sleepOn, if (acts.sleepChapterOn) "До конца главы" else if (acts.sleepOn) "Таймер идёт" else "${s.bedtimeMinutes} мин") { acts.onSleep() },
-        QTile(RPane.SOUND, "Фоновый звук", Icons.Rounded.VolumeUp, s.ambient != Ambient.NONE, s.ambient.label) {
+        QTile(RPane.SOUND, "Фоновый звук", Icons.AutoMirrored.Rounded.VolumeUp, s.ambient != Ambient.NONE, s.ambient.label) {
             onChange(s.copy(ambient = if (s.ambient == Ambient.NONE) Ambient.RAIN else Ambient.NONE))
         },
         QTile(RPane.TRANSLATE, "Перевод", Icons.Rounded.Translate, s.bilingual && s.mode == ReadMode.SCROLL, if (s.bilingual && s.mode == ReadMode.SCROLL) "Под абзацами" else "Выкл") {

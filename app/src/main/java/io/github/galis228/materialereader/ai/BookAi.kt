@@ -86,11 +86,6 @@ class BookAi(private val ai: Ai, private val book: ParsedBook, private val level
         }
 
         /** "Имя [Семья] — …" → the family/side in brackets, if the model gave one. */
-        fun parseGroups(text: String): Map<String, String> = text.lines().mapNotNull { raw ->
-            val l = raw.trim().trimStart('-', '•', '*', ' ').replace("**", "")
-            val m = Regex("^(.+?)\\s*\\[([^]]+)]").find(l.substringBefore(" — ")) ?: return@mapNotNull null
-            m.groupValues[1].trim() to m.groupValues[2].trim()
-        }.toMap()
 
         /** Crude Russian stem so «Веры», «Вере», «Верой» all match «Вера». */
         fun stem(name: String): String {

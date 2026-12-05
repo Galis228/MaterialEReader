@@ -88,6 +88,6 @@ object Translate {
 
     fun name(lang: String) = when (lang) {
         TranslateLanguage.RUSSIAN -> "русский"; TranslateLanguage.UKRAINIAN -> "українська"; TranslateLanguage.ENGLISH -> "английский"
-        else -> Locale(lang).getDisplayLanguage(Locale("ru"))
+        else -> Locale.forLanguageTag(lang).getDisplayLanguage(Locale.forLanguageTag("ru"))
     }
 }

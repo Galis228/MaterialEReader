@@ -93,7 +93,6 @@ object IntelRules {
     /** The AI's own words for an "other" tie, unless they say nothing («вопрос о связи», «неизвестно», «связь»). */
     private val EMPTY_LABEL = Regex("вопрос|связ|отношени|неизвест|неясн|непонят|unknown|other|другое|\\?", RegexOption.IGNORE_CASE)
     fun otherLabel(label: String): String = label.trim().takeIf { it.isNotEmpty() && !EMPTY_LABEL.containsMatchIn(it) } ?: "знакомы"
-    fun emptyLabel(label: String) = label.isBlank() || EMPTY_LABEL.containsMatchIn(label)
 
     /** Edit distance, for names the AI spelled two ways («Голгофский» / «Голгоский»). */
     fun distance(a: String, b: String): Int {

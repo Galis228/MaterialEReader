@@ -192,7 +192,6 @@ fun booksWord(n: Int): String {
     return "$n $w"
 }
 
-@Suppress("unused") private fun BookEntry.onShelf(s: String) = s in shelves
 
 /** ⋮ next to a shelf: rename or delete it. */
 @Composable

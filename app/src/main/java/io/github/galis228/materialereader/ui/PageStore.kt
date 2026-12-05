@@ -46,6 +46,4 @@ object PageStore {
         }
     }
 
-    /** After a book is removed or changed: its saved layouts go. */
-    fun forget(ctx: Context) { dir(ctx).listFiles()?.forEach { it.delete() } }
 }

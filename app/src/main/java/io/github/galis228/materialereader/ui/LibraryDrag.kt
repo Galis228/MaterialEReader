@@ -92,7 +92,7 @@ fun Modifier.bookGestures(key: String, book: BookEntry?, drag: BookDrag, draggab
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val origin = drag.boundsOf(key)?.topLeft ?: Offset.Zero
                     val canDrag = draggable && book != null
-                    if (canDrag) drag.start(key, book!!, origin + down.position)
+                    if (canDrag) drag.start(key, book, origin + down.position)
                     var moved = false
                     while (true) {
                         val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break

@@ -93,7 +93,6 @@ object TextFacts {
             w.length >= 2 && w.first().isUpperCase() && w.lowercase() !in TITLES && w.lowercase() !in PARTICLES && w.lowercase() !in STOP
         }.map { stem(it) }.filter { it.length >= 2 }.toSet()
 
-    private fun lowercaseForms(text: String): Set<String> = WORD.findAll(text).map { it.value }.filter { it.first().isLowerCase() }.toHashSet()
 
     /** A capitalised word that looks like a name, how often its forms occur, and its most common form. */
     data class Candidate(val stem: String, val form: String, val count: Int, val midSentence: Int)

@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     library.dropJournal(this@MainActivity)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { io.github.galis228.materialereader.data.Cleanup.run(this@MainActivity) }
+                    library.dropOrphans()
                     if (library.folders.isNotEmpty()) library.scan()
                     io.github.galis228.materialereader.data.AutoBackup.runIfDue(this@MainActivity)
                     update = Updater.autoCheck(this@MainActivity)

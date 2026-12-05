@@ -266,7 +266,8 @@ class IntelRepo private constructor(private val ctx: Context) {
 
     suspend fun save(i: Intel) = withContext(Dispatchers.IO) {
         // a stale copy (the book was re-read or forgotten meanwhile) must not overwrite the current one
-        cache[i.bookId]?.let { if (it !== i) return@withContext }
+        // (also after a restore, when nothing is cached: the copy in memory is from before)
+        if (cache[i.bookId] !== i) return@withContext
         i.updatedAt = System.currentTimeMillis()
         val text = lock.withLock { i.toJson().toString() }
         fileLock.withLock {
@@ -275,6 +276,12 @@ class IntelRepo private constructor(private val ctx: Context) {
             if (!tmp.renameTo(file(i.bookId))) { file(i.bookId).delete(); tmp.renameTo(file(i.bookId)) }
         }
         _version.value++
+    }
+
+    /** After a backup is restored: what is in memory is from before, so it is dropped (running readings stop) and read from disk again. */
+    fun reloadAll() {
+        jobs.values.forEach { it.cancel() }; jobs.clear()
+        cache.clear(); _progress.value = emptyMap(); _version.value++
     }
 
     /** Screens reload (a display setting changed). */
@@ -287,10 +294,6 @@ class IntelRepo private constructor(private val ctx: Context) {
         _version.value++
     }
 
-    /**
-     * The same intel with what earlier volumes of the series knew, when "remember past volumes" is on.
-     * Earlier volumes' people, places, entries and themes come first; their parts get index -1.
-     */
     /** Earlier volumes of the same series, oldest first. */
     fun previousVolumes(id: String): List<String> {
         val lib = Library.get(ctx)
@@ -305,6 +308,10 @@ class IntelRepo private constructor(private val ctx: Context) {
     fun wholeSeries(id: String) = ctx.getSharedPreferences("ai_tasks", 0).getBoolean("series_all_$id", true)
     fun setWholeSeries(id: String, on: Boolean) { ctx.getSharedPreferences("ai_tasks", 0).edit().putBoolean("series_all_$id", on).apply(); _version.value++ }
 
+    /**
+     * The same intel with what earlier volumes of the series knew, when "remember past volumes" is on.
+     * Earlier volumes' people, places, entries and themes come first; their parts get index -1.
+     */
     private fun combine(me: Intel, prev: List<Intel>): Intel {
         if (prev.isEmpty()) return me
         val lib = Library.get(ctx)
@@ -476,9 +483,9 @@ class IntelRepo private constructor(private val ctx: Context) {
     }
 
     /** Reads on from where it stopped up to [upTo] (the reader's place). Runs in the background; [progress] shows how far. */
-    fun update(id: String, upTo: Int, parts: Set<IntelPart> = IntelPart.entries.toSet()) {
+    @Synchronized fun update(id: String, upTo: Int, parts: Set<IntelPart> = IntelPart.entries.toSet()) {
         if (jobs[id]?.isActive == true) return
-        jobs[id] = scope.launch {
+        jobs[id] = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val ai = Ai.get(ctx)
             try {
                 _progress.update { it + (id to IntelProgress(true, 0, 0)) }
@@ -527,6 +534,10 @@ class IntelRepo private constructor(private val ctx: Context) {
             } catch (e: Throwable) {
                 _progress.update { it + (id to IntelProgress(false, 0, 0, e.message ?: "Ошибка ИИ")) }
             }
+        }.also { job ->
+            // a finished job leaves the map, so it isn't kept for the life of the app
+            job.invokeOnCompletion { jobs.remove(id, job) }
+            job.start()
         }
     }
 
@@ -989,7 +1000,6 @@ class IntelRepo private constructor(private val ctx: Context) {
     }
 
     companion object {
-        val TYPES = setOf("family", "love", "friend", "enemy", "other")
         val EVENT_TYPES = setOf("meet", "love", "family", "battle", "death", "conflict", "turn")
         val SECTIONS = setOf("place", "idea", "thing", "org", "beast", "word")
         /** Input / output price per million tokens for known cloud models. */

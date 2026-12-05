@@ -226,7 +226,8 @@ class LocalEngine(private val ctx: Context) {
 
     private fun genGguf(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings, model: String?): Flow<String> = channelFlow {
         unloadJob?.cancel()
-        genLock.withLock {
+        // the model leaves memory a while after the last answer — also after a failed one
+        try { genLock.withLock {
             val h = ensureGguf(s, model)
             val sb = StringBuilder()
             val stopped = AtomicBoolean(false)
@@ -251,8 +252,7 @@ class LocalEngine(private val ctx: Context) {
                 3 -> if (sb.isEmpty()) throw AiException("Модель не смогла ответить — возможно, не хватило памяти.")
             }
             send(sb.toString())
-        }
-        scheduleUnload()
+        } } finally { scheduleUnload() }
     }.onCompletion { if (it != null) runCatching { LlamaNative.stop() } }
 
     private suspend fun ensureLt(s: AiSettings, model: String?): Engine = loadLock.withLock {
@@ -274,7 +274,7 @@ class LocalEngine(private val ctx: Context) {
 
     private fun genLiteRt(system: String, user: String, temperature: Float, maxOut: Int, s: AiSettings, model: String?): Flow<String> = channelFlow {
         unloadJob?.cancel()
-        genLock.withLock {
+        try { genLock.withLock {
             val engine = ensureLt(s, model)
             val conv = engine.createConversation(
                 ConversationConfig(Contents.of(system), emptyList(), emptyList(),
@@ -309,12 +309,10 @@ class LocalEngine(private val ctx: Context) {
                 withContext(NonCancellable) { runCatching { conv.cancelProcess() }; runCatching { conv.close() } }
             }
             send(sb.toString())
-        }
-        scheduleUnload()
+        } } finally { scheduleUnload() }
     }
 }
 
-/** Picks Gemini Nano or a model file according to settings. */
 /** What the AI is asked to do; each task can run on its own model. */
 enum class AiTask(val label: String, val hint: String, val heavy: Int) {
     PAGE("Разбор страницы", "объяснить, проще, отсылки", 2), WORDS("Слова", "значения трудных слов", 1),
@@ -428,7 +426,6 @@ class Ai private constructor(private val ctx: Context) {
     suspend fun budgetFor(task: AiTask): Int = budgetWith(effectiveModel(task))
     suspend fun budgetWith(m: ModelRef): Int { return when {
         m.isAuto -> budgetChars(); m.id == "nano" -> 2800; m.id.startsWith("file:") -> ((settings.ctxTokens - 700) * 1.6).toInt().coerceIn(1200, 12000); else -> 40_000 } }
-    suspend fun onlineFor(task: AiTask): Boolean { val m = runCatching { effectiveModel(task) }.getOrDefault(ModelRef("nano")); return if (m.isAuto) online() else !m.isLocal }
 
     private suspend fun route(): Route = when (settings.engine) {
         EngineChoice.NANO -> if (nano.available()) Route.NANO

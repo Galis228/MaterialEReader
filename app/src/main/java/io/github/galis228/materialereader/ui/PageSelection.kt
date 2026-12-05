@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -172,7 +173,7 @@ fun PageSelectionLayer(
                     }
                     Spacer(Modifier.width(4.dp))
                     IconButton(onClick = { translate() }) { Icon(Icons.Rounded.Translate, "Перевести") }
-                    IconButton(onClick = { meaning() }) { Icon(Icons.Rounded.MenuBook, "Значение") }
+                    IconButton(onClick = { meaning() }) { Icon(Icons.AutoMirrored.Rounded.MenuBook, "Значение") }
                     IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreHoriz, "Ещё: заметка, карточки, копировать, ИИ") }
                 }
             }

@@ -363,7 +363,18 @@ class Library private constructor(private val ctx: Context) {
 
     // ---------- progress & bookmarks ----------
 
-    suspend fun updatePosition(id: String, position: Int, offset: Int, charPos: Int, addMillis: Long) = mutex.withLock {
+    suspend fun updatePosition(id: String, position: Int, offset: Int, charPos: Int, addMillis: Long) {
+        mutex.withLock { movePosition(id, position, offset, charPos, addMillis) }
+        // reading time and achievements are counted outside the lock: other changes to the library don't wait for them
+        if (addMillis > 0) withContext(Dispatchers.IO) {
+            Stats.get(ctx).addReading(addMillis, entry(id)?.author.orEmpty())
+            // achievements look at the whole library: once a minute is enough
+            val now = System.currentTimeMillis()
+            if (now - lastAchCheck > 60_000L) { lastAchCheck = now; Achievements.check(ctx) }
+        }
+    }
+
+    private fun movePosition(id: String, position: Int, offset: Int, charPos: Int, addMillis: Long) {
         _books.update { list ->
             list.map {
                 if (it.id != id) it else it.copy(
@@ -382,21 +393,14 @@ class Library private constructor(private val ctx: Context) {
             mutex.withLock { save() }
             ContinueWidget.refresh(ctx)
         }
-        if (addMillis > 0) withContext(Dispatchers.IO) {
-            Stats.get(ctx).addReading(addMillis, entry(id)?.author.orEmpty())
-            // achievements look at the whole library: once a minute is enough
-            val now = System.currentTimeMillis()
-            if (now - lastAchCheck > 60_000L) { lastAchCheck = now; Achievements.check(ctx) }
-        }
     }
     @Volatile private var lastAchCheck = 0L
 
     /** Writes the position now without making the caller wait (leaving the book, the app going to the background). */
     fun savePositionSoon(id: String, position: Int, offset: Int, charPos: Int) {
-        scope.launch(kotlinx.coroutines.NonCancellable) {
-            updatePosition(id, position, offset, charPos, 0)
-            saveJob?.cancel()
-            mutex.withLock { save() }
+        // the library's own scope outlives the screen, so this finishes even when the reader is gone
+        scope.launch {
+            mutex.withLock { movePosition(id, position, offset, charPos, 0); saveJob?.cancel(); save() }
             ContinueWidget.refresh(ctx)
         }
     }
@@ -419,7 +423,6 @@ class Library private constructor(private val ctx: Context) {
         it.copy(title = title.trim().ifEmpty { it.title }, author = author.trim(), series = series.trim(), seriesIndex = seriesIndex)
     }
 
-    suspend fun setShelves(id: String, shelves: List<String>) = editBook(id) { it.copy(shelves = shelves.map(String::trim).filter(String::isNotEmpty).distinct()) }
 
     // ---- Shelves: kept as their own list, so a shelf exists even while it's empty ----
     private val shelvesFile = File(ctx.filesDir, "shelves.json")
@@ -541,7 +544,7 @@ class Library private constructor(private val ctx: Context) {
     }
 
     /** Re-reads the index after a backup was restored. */
-    suspend fun reload() { mutex.withLock { _books.value = load() }; _shelves.value = loadShelves() }
+    suspend fun reload() { mutex.withLock { _books.value = load(); cached = null }; _shelves.value = loadShelves() }
 
     /** Replaces the cover with an image (any format Android can decode). */
     suspend fun setCover(id: String, bytes: ByteArray): Boolean {
@@ -671,6 +674,21 @@ class Library private constructor(private val ctx: Context) {
         if (cached?.first == id) cached = null
     }
 
+    /** Book files and covers that no book in the library points to (left by a crash mid-import or an old version). */
+    suspend fun dropOrphans() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val files = _books.value.map { it.fileName }.toHashSet() + trash.values.map { it.fileName } + trashPrefs.all.values.filterIsInstance<String>()
+            val ids = _books.value.map { it.id }.toHashSet() + trash.keys + trashPrefs.all.keys
+            dir.listFiles()?.forEach { f ->
+                val name = f.name
+                val owner = if (name.startsWith(".") && name.endsWith(".pages")) name.removePrefix(".").removeSuffix(".pages") else name
+                if (!name.startsWith(".import-") && owner !in files && now - f.lastModified() > 86_400_000L) f.deleteRecursively()
+            }
+            coversDir.listFiles()?.forEach { f -> if (f.nameWithoutExtension !in ids && now - f.lastModified() > 86_400_000L) f.delete() }
+        }
+    }
+
     // ---------- folder scanner ----------
 
     var folders: List<String>
@@ -713,7 +731,8 @@ class Library private constructor(private val ctx: Context) {
                     val uri = f.uri.toString()
                     if (uri in known) continue
                     if (f.length() > MAX_SIZE) continue
-                    import(f.uri, sourceUri = uri).onSuccess { added++ }.onFailure { failed += uri }
+                    // a copy of a book already in the library comes back as that book: remember the file, don't read it on every start
+                    import(f.uri, sourceUri = uri).onSuccess { b -> if (b.sourceUri == uri) added++ else failed += uri }.onFailure { failed += uri }
                 }
             }
             if (failed.isNotEmpty()) ignored = ignored + failed

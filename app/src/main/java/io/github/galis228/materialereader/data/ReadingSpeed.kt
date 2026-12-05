@@ -18,7 +18,6 @@ object ReadingSpeed {
     }
 
     fun calibrated(ctx: Context) = ctx.getSharedPreferences(PREFS, 0).getInt("n", 0) >= CALIBRATION_PAGES
-    fun samples(ctx: Context) = ctx.getSharedPreferences(PREFS, 0).getInt("n", 0)
 
     /** Returns true if the sample was used. */
     fun record(ctx: Context, words: Int, millis: Long): Boolean {

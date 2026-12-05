@@ -65,6 +65,7 @@ object Backup {
             stage.deleteRecursively()
             books
         }
+        io.github.galis228.materialereader.ai.IntelRepo.get(ctx).reloadAll()
         Library.get(ctx).reload()
         Words.get(ctx).reload()
         Stats.get(ctx).reload()

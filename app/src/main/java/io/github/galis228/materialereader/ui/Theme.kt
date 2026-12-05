@@ -85,12 +85,15 @@ private val AppShapes = androidx.compose.material3.Shapes(
 private fun rememberCoverSeed(): Int? {
     val ctx = LocalContext.current
     val lib = androidx.compose.runtime.remember { io.github.galis228.materialereader.data.Library.get(ctx) }
-    val books by lib.books.collectAsState()
-    val cur = books.filter { it.hasCover && !it.hidden }.maxByOrNull { it.lastOpenedAt } ?: return null
-    val seed by androidx.compose.runtime.produceState<Int?>(seedCache[cur.id + "|" + cur.coverRev], cur.id, cur.coverRev) {
+    // only the book and its cover matter here: page turns change the library all the time, the theme must not follow them
+    val cur by androidx.compose.runtime.produceState<Pair<String, Long>?>(null, lib) {
+        lib.books.collect { list -> value = list.filter { it.hasCover && !it.hidden }.maxByOrNull { it.lastOpenedAt }?.let { it.id to it.coverRev } }
+    }
+    val (id, rev) = cur ?: return null
+    val seed by androidx.compose.runtime.produceState<Int?>(seedCache["$id|$rev"], id, rev) {
         if (value != null) return@produceState
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { coverSeed(lib.coverFile(cur.id)) }
-            ?.also { seedCache[cur.id + "|" + cur.coverRev] = it }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { coverSeed(lib.coverFile(id)) }
+            ?.also { seedCache["$id|$rev"] = it }
     }
     return seed
 }

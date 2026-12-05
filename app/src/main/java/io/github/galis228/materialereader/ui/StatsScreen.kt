@@ -131,7 +131,7 @@ fun StatsScreen(onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth()) {
                     week.forEach { d ->
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale("ru")), style = MaterialTheme.typography.labelSmall)
+                            Text(d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.forLanguageTag("ru")), style = MaterialTheme.typography.labelSmall)
                             Text("${(d.millis / 60_000).toInt()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
                     }
@@ -168,7 +168,7 @@ fun StatsScreen(onBack: () -> Unit) {
                 }
                 Text("Дней с чтением: ${yearDays.count { it.millis >= 60_000L }}", style = MaterialTheme.typography.bodyMedium)
                 best?.takeIf { it.millis > 0 }?.let {
-                    Text("Самый читательский день: ${it.date.dayOfMonth} ${it.date.month.getDisplayName(TextStyle.FULL, Locale("ru"))} — ${(it.millis / 60_000)} мин",
+                    Text("Самый читательский день: ${it.date.dayOfMonth} ${it.date.month.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("ru"))} — ${(it.millis / 60_000)} мин",
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 val authors = remember(rev) { stats.topAuthors(year) }
@@ -218,7 +218,7 @@ private fun ReadingHistory(books: List<io.github.galis228.materialereader.data.B
     val quotes = books.flatMap { b -> b.highlights.map { day(it.createdAt) to b.title } }.groupBy({ it.first }, { it.second })
     val active = daysList.filter { it.millis >= 60_000 || finished[it.date] != null || quotes[it.date] != null }
     if (active.isEmpty()) { Text("Здесь появится лента твоего чтения по дням.", color = cs.onSurfaceVariant); return }
-    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMMM, EEEE", Locale("ru"))
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMMM, EEEE", Locale.forLanguageTag("ru"))
     active.take(n).forEach { d ->
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             Text(if (d.date == LocalDate.now()) "Сегодня" else if (d.date == LocalDate.now().minusDays(1)) "Вчера" else d.date.format(fmt),

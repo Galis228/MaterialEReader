@@ -35,7 +35,7 @@ import io.github.galis228.materialereader.ai.AiNote
 import io.github.galis228.materialereader.data.Library
 import io.github.galis228.materialereader.ui.ai.sharedTool
 
-private val dateFmt = java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale("ru"))
+private val dateFmt = java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.forLanguageTag("ru"))
 
 /**
  * The «ИИ» tab: the books the AI knows (or could read with you), each growing into its AI page,

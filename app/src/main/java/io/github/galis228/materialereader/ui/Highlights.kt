@@ -69,7 +69,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 val HighlightColors = listOf(Color(0xFFFFD54F), Color(0xFF81C784), Color(0xFF64B5F6), Color(0xFFF48FB1))
-val HighlightNames = listOf("жёлтый", "зелёный", "синий", "розовый")
 
 fun highlightTint(color: Int, dark: Boolean): Color =
     HighlightColors.getOrElse(color) { HighlightColors[0] }.copy(alpha = if (dark) 0.22f else 0.34f)

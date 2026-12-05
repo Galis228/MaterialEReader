@@ -139,6 +139,8 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.composed
@@ -327,8 +329,12 @@ private fun BookReader(
         sleepChapter = null
         bedtimeEnd = System.currentTimeMillis() + 60_000L
     }
-    val books by library.books.collectAsState()
-    val bookmarks = books.firstOrNull { it.id == id }?.bookmarks.orEmpty()
+    // only this book's bookmarks and quotes: the library changes on every page (the place is saved), the reader must not redraw for that
+    val marks by produceState(library.entry(id).let { it?.bookmarks.orEmpty() to it?.highlights.orEmpty() }, id) {
+        library.books.map { l -> l.firstOrNull { it.id == id }.let { it?.bookmarks.orEmpty() to it?.highlights.orEmpty() } }
+            .distinctUntilChanged().collect { value = it }
+    }
+    val bookmarks = marks.first
 
     val wordsBefore = remember(book) {
         IntArray(book.blocks.size + 1).also { a -> book.blocks.forEachIndexed { i, b -> a[i + 1] = a[i] + countWords(b.text) } }
@@ -388,7 +394,8 @@ private fun BookReader(
         }
     }
     DisposableEffect(Unit) {
-        onDispose { library.savePositionSoon(id, ctl.block, scrollOffset, ctl.char) }
+        // leaving the book: save the place and let its decoded pictures go
+        onDispose { library.savePositionSoon(id, ctl.block, scrollOffset, ctl.char); BookImages.clear() }
     }
     // Save right away when the app goes to the background: the system may kill it before the debounce fires
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -404,7 +411,7 @@ private fun BookReader(
     BackHandler(enabled = sheet != null) { sheet = null }
 
     val hits = remember { BlockHits() }
-    val highlights = books.firstOrNull { it.id == id }?.highlights.orEmpty()
+    val highlights = marks.second
     val hlMap = remember(highlights) { highlights.groupBy { it.block } }
     // Long press on a word: select it (the selection can be stretched in the sheet)
     var selection by remember { mutableStateOf<IntRange?>(null) }
@@ -432,7 +439,8 @@ private fun BookReader(
     var footnoteBox by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var footnoteForeign by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     // Turning the page closes an open footnote
-    LaunchedEffect(Unit) { snapshotFlow { ctl.block to ctl.char }.drop(1).collect { footnote = null; if (settings.mode == ReadMode.PAGES) pageSel = null } }
+    val pagedNow = rememberUpdatedState(settings.mode == ReadMode.PAGES)
+    LaunchedEffect(Unit) { snapshotFlow { ctl.block to ctl.char }.drop(1).collect { footnote = null; if (pagedNow.value) pageSel = null } }
     var returnTo by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     // Jump history: back and forward through places visited, like a browser
     val backStack = remember { androidx.compose.runtime.mutableStateListOf<Pair<Int, Int>>() }
