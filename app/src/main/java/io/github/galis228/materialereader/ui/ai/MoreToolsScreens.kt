@@ -133,6 +133,12 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
         val maxU = places.maxOfOrNull { it.units.size }?.coerceAtLeast(1) ?: 1
         val mainCut = places.map { it.units.size }.sortedDescending().getOrElse(maxOf(0, places.size / 4)) { 1 }
         val measurer = rememberTextMeasurer()
+        val kinds = remember(places) { places.map { MapDecor.kindOf(it.name, it.about) } }
+        val kindSet = kinds.toSet()
+        val old = st.key in setOf("renaissance", "medieval", "ancient", "east", "fantasy", "victorian", "postapoc")
+        // a book with a port or the sea gets the sea along the bottom of the map instead of a river through it
+        val seaside = st.water != null && (PlaceKind.PORT in kindSet || PlaceKind.SHIP in kindSet || places.any { p -> MapDecor.kindOf(p.name, "") == PlaceKind.WATER && Regex("мор|океан|залив|sea|ocean|bay", RegexOption.IGNORE_CASE).containsMatchIn(p.name) })
+        val bookTitle = bc?.entry?.title.orEmpty()
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp, 6.dp).clip(RoundedCornerShape(24.dp)).background(st.paper)) {
@@ -142,7 +148,7 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
                 val cols = 3
                 val rowH = 112f * dens
                 val rows = (places.size + cols - 1) / cols
-                val worldH = maxOf(constraints.maxHeight.toFloat(), rows * rowH + 90f * dens)
+                val worldH = maxOf(constraints.maxHeight.toFloat(), rows * rowH + (if (seaside) 170f else 90f) * dens)
                 // a winding town: three columns, snaking row by row, each pin nudged a little by its name
                 val pos = remember(places, w) {
                     places.mapIndexed { i, p ->
@@ -171,14 +177,31 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
                             else drawPath(Path().apply { moveTo(o.x - 12 * dens, o.y + 8 * dens); lineTo(o.x, o.y - 12 * dens); lineTo(o.x + 12 * dens, o.y + 8 * dens); close() }, Color(0xFF9A8B6A).copy(alpha = .45f))
                         }
                         if (st.key == "space") pos.forEachIndexed { i, o -> if (i % 3 == 0) drawCircle(st.street, 46f * dens, o, style = Stroke(1.2f * dens)) }
+                        if (old) with(MapDecor) { stains(w, worldH, dens, st.ink) }
+                        var band: Float? = null
                         st.water?.let { wc ->
-                            val y0 = worldH * .55f
-                            val river = Path().apply {
-                                moveTo(-20f, y0); cubicTo(w * .25f, y0 - 40 * dens, w * .5f, y0 + 40 * dens, w + 20f, y0 - 10 * dens)
-                                lineTo(w + 20f, y0 + 22 * dens); cubicTo(w * .5f, y0 + 62 * dens, w * .25f, y0 - 18 * dens, -20f, y0 + 26 * dens); close()
+                            if (seaside) with(MapDecor) {
+                                val top = sea(w, worldH, dens, wc, st.ink)
+                                if (st.key == "fantasy") serpent(Offset(w * .55f, top + 50f * dens), dens, Color(0xFF2E7D6B))
+                            } else {
+                                val y0 = worldH * .55f
+                                band = y0 + 8f * dens
+                                val river = Path().apply {
+                                    moveTo(-20f, y0); cubicTo(w * .25f, y0 - 40 * dens, w * .5f, y0 + 40 * dens, w + 20f, y0 - 10 * dens)
+                                    lineTo(w + 20f, y0 + 22 * dens); cubicTo(w * .5f, y0 + 62 * dens, w * .25f, y0 - 18 * dens, -20f, y0 + 26 * dens); close()
+                                }
+                                drawPath(river, wc.copy(alpha = .85f))
+                                drawPath(river, st.ink.copy(alpha = .25f), style = Stroke(1.2f * dens))
+                                // a little island and a bridge where the river is widest
+                                drawOval(st.paper, Offset(w * .62f, y0 + 14f * dens), androidx.compose.ui.geometry.Size(36f * dens, 12f * dens))
+                                if (PlaceKind.BRIDGE in kindSet || st.key == "victorian") repeat(2) { k ->
+                                    val bx = w * (.3f + .4f * k)
+                                    drawRect(st.street, Offset(bx - 4f * dens, y0 - 20f * dens), androidx.compose.ui.geometry.Size(8f * dens, 70f * dens))
+                                }
                             }
-                            drawPath(river, wc.copy(alpha = .85f))
                         }
+                        // the landscape of the style in the free ground
+                        with(MapDecor) { scenery(st.key, w, if (seaside) worldH - 100f * dens else worldH, dens, pos, band, st.ink, st.accent, kindSet) }
                         // streets between places in the order the book visits them
                         pos.zipWithNext().forEach { (a, b) ->
                             drawPath(Path().apply { moveTo(a.x, a.y); quadraticTo((a.x + b.x) / 2 + (b.y - a.y) * .15f, (a.y + b.y) / 2, b.x, b.y) }, st.street, style = Stroke(5f * dens, cap = androidx.compose.ui.graphics.StrokeCap.Round))
@@ -203,20 +226,44 @@ fun PlacesScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt: (
                                 cubicTo(o.x + 13 * s, o.y - 14 * s, o.x + 6 * s, o.y - 10 * s, o.x, o.y); close()
                             }
                             drawPath(drop, col); drawPath(drop, Color.White.copy(alpha = if (on) 1f else .4f), style = Stroke(2f * dens))
-                            val num = measurer.measure("${i + 1}", TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold))
-                            drawText(num, topLeft = o + Offset(-num.size.width / 2f, -22f * s - num.size.height / 2f))
+                            val k = kinds[i]
+                            if (k != PlaceKind.NONE) {
+                                // the kind of place inside the pin, the order of appearance in a small badge
+                                with(MapDecor) { placeIcon(k, o + Offset(0f, -22f * s), 9f * s, Color.White.copy(alpha = if (on) 1f else .5f)) }
+                                val bc0 = o + Offset(10f * s, -32f * s)
+                                drawCircle(st.paper, 7.5f * dens, bc0); drawCircle(col, 7.5f * dens, bc0, style = Stroke(1.5f * dens))
+                                val num = measurer.measure("${i + 1}", TextStyle(color = st.ink, fontSize = 9.sp, fontWeight = FontWeight.Bold))
+                                drawText(num, topLeft = bc0 - Offset(num.size.width / 2f, num.size.height / 2f))
+                            } else {
+                                val num = measurer.measure("${i + 1}", TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                                drawText(num, topLeft = o + Offset(-num.size.width / 2f, -22f * s - num.size.height / 2f))
+                            }
                             val tl = measurer.measure(IntelRulesCap(p.name), TextStyle(fontSize = if (main) 12.sp else 11.sp, fontFamily = FontFamily.Serif,
                                 fontWeight = if (main) FontWeight.Bold else FontWeight.Medium, color = st.ink.copy(alpha = if (on) 1f else .4f), textAlign = TextAlign.Center,
                                 shadow = androidx.compose.ui.graphics.Shadow(st.paper, blurRadius = 6f)),
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, constraints = androidx.compose.ui.unit.Constraints(maxWidth = (w * .3f).toInt()))
-                            drawText(tl, topLeft = Offset((o.x - tl.size.width / 2f).coerceIn(4f, maxOf(4f, w - tl.size.width - 4f)), o.y + 4f * dens))
+                            val lx = (o.x - tl.size.width / 2f).coerceIn(4f, maxOf(4f, w - tl.size.width - 4f))
+                            // the main places get a label in a little frame, like on an old map
+                            if (main && on) {
+                                drawRoundRect(st.paper.copy(alpha = .9f), Offset(lx - 5f * dens, o.y + 2f * dens), androidx.compose.ui.geometry.Size(tl.size.width + 10f * dens, tl.size.height + 4f * dens), androidx.compose.ui.geometry.CornerRadius(4f * dens))
+                                drawRoundRect(st.ink.copy(alpha = .45f), Offset(lx - 5f * dens, o.y + 2f * dens), androidx.compose.ui.geometry.Size(tl.size.width + 10f * dens, tl.size.height + 4f * dens), androidx.compose.ui.geometry.CornerRadius(4f * dens), style = Stroke(1f * dens))
+                            }
+                            drawText(tl, topLeft = Offset(lx, o.y + 4f * dens))
                         }
                     }
-                    // compass
-                    val c = Offset(size.width - 30.dp.toPx(), 30.dp.toPx())
-                    drawCircle((if (st.dark) Color.Black else Color.White).copy(alpha = .6f), 16.dp.toPx(), c)
-                    drawPath(Path().apply { moveTo(c.x, c.y - 12.dp.toPx()); lineTo(c.x + 4.dp.toPx(), c.y); lineTo(c.x, c.y + 12.dp.toPx()); lineTo(c.x - 4.dp.toPx(), c.y); close() }, st.minor)
-                    drawPath(Path().apply { moveTo(c.x, c.y - 12.dp.toPx()); lineTo(c.x + 4.dp.toPx(), c.y); lineTo(c.x - 4.dp.toPx(), c.y); close() }, st.accent)
+                    // the dress of the map: frame, wind rose, the title in a cartouche, a scale bar
+                    with(MapDecor) {
+                        if (old) frame(st.ink, dens)
+                        windRose(Offset(size.width - 34.dp.toPx(), 36.dp.toPx()), 20.dp.toPx(), st.ink, st.accent, st.paper)
+                        if (bookTitle.isNotBlank()) {
+                            val tt = measurer.measure(bookTitle, TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Serif, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontWeight = FontWeight.SemiBold, color = st.ink),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, constraints = androidx.compose.ui.unit.Constraints(maxWidth = (size.width * .55f).toInt()))
+                            val r = androidx.compose.ui.geometry.Rect(Offset(22.dp.toPx(), 18.dp.toPx()), androidx.compose.ui.geometry.Size(tt.size.width + 24.dp.toPx(), tt.size.height + 10.dp.toPx()))
+                            cartouche(r, st.paper, st.ink, dens)
+                            drawText(tt, topLeft = Offset(r.left + 12.dp.toPx(), r.top + 5.dp.toPx()))
+                        }
+                        scaleBar(Offset(20.dp.toPx(), size.height - 22.dp.toPx()), dens, st.ink)
+                    }
                 }
             }
             // the place card over the map

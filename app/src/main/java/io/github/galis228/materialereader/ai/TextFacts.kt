@@ -190,4 +190,25 @@ object TextFacts {
 
     /** Whether a person is a passing figure, judged by the text: few mentions in few parts. */
     fun minorByCounts(mentions: Int, parts: Int, top: Int): Boolean = mentions < maxOf(8, top / 25) && parts < 3
+
+    private val FIRST = setOf("я", "меня", "мне", "мной", "мною", "мой", "моя", "моё", "мое", "мои", "моего", "моей", "моих", "моим", "моему", "моими", "моею", "мою")
+    private val THIRD = setOf("он", "она", "его", "её", "ее", "ему", "ей", "им", "ним", "ней", "него", "неё", "нее", "нему", "нею")
+    private fun narration(text: String): Sequence<String> = text.lineSequence().map { it.trim() }
+        .filter { it.isNotEmpty() && it[0] !in "—–-«\"„“" } // dialogue lines are the characters' «я», not the narrator's
+        .map { it.replace(Regex("«[^»]{0,400}»|\"[^\"]{0,400}\"|„[^“]{0,400}“"), " ").lowercase() }
+
+    /** How many of the personal pronouns of the narration are «я / меня / мой…» (0 when there are too few to tell). */
+    fun firstPersonShare(text: String): Float {
+        var f = 0; var t = 0
+        narration(text).forEach { line -> Regex("\\p{L}+").findAll(line).forEach { w -> if (w.value in FIRST) f++ else if (w.value in THIRD) t++ } }
+        return if (f + t < 30 || f < 12) 0f else f.toFloat() / (f + t)
+    }
+
+    /** How often the narrator says «я» and the like: the narrator's mentions. */
+    fun firstPersonCount(text: String): Int = narration(text).sumOf { line -> Regex("\\p{L}+").findAll(line).count { it.value in FIRST } }
+
+    /** A few lines of the narration said by «я», for the AI to see who is speaking. */
+    fun firstPersonLines(text: String, n: Int): String = text.lineSequence().map { it.trim() }
+        .filter { l -> l.length in 60..500 && l[0] !in "—–-«" && Regex("(?<![\\p{L}])(я|меня|мне)(?![\\p{L}])", RegexOption.IGNORE_CASE).containsMatchIn(l) }
+        .take(n).joinToString("\n") { "• " + it.take(300) }
 }

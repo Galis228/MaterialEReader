@@ -77,7 +77,7 @@ fun CharacterMapScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpe
         if (intel.people.isEmpty()) { IntelEmpty(bookId, "Карта появится, когда ИИ прочитает книгу до твоего места."); return@ToolScaffold }
         IntelProgressBar(bookId)
         var t by rememberMoment(bookId, intel)
-        var center by rememberSaveable(bookId) { mutableStateOf(focus?.let { intel.person(it)?.name } ?: intel.people.values.maxByOrNull { it.mentions }!!.name) }
+        var center by rememberSaveable(bookId) { mutableStateOf(focus?.let { intel.person(it)?.name } ?: mainHero(intel, Int.MAX_VALUE)?.name ?: intel.people.values.maxByOrNull { it.mentions }!!.name) }
         LaunchedEffect(focus) { focus?.let { f -> intel.person(f)?.let { center = it.name; tab = 0 } } }
         var full by rememberSaveable { mutableStateOf(false) }
         val body: @Composable ColumnScope.() -> Unit = if (look > 0) ({
@@ -179,7 +179,7 @@ private fun ColumnScope.FocusView(bookId: String, intel: Intel, t: Int, center: 
     // layout: the centre, its ties in a ring, ties of ties further out (or a path across the middle)
     val target = remember(intel, t, center, rels, path) {
         val pos = HashMap<String, Triple<Float, Float, Int>>() // x,y in -1..1, level
-        val c = center.takeIf { intel.people[it]?.let { p -> alive(p, t) } == true } ?: intel.people.values.filter { alive(it, t) }.maxByOrNull { it.mentions }?.name ?: center
+        val c = center.takeIf { intel.people[it]?.let { p -> alive(p, t) } == true } ?: mainHero(intel, t)?.name?.takeIf { n -> intel.people[n]?.let { alive(it, t) } == true } ?: intel.people.values.filter { alive(it, t) }.maxByOrNull { it.mentions }?.name ?: center
         val p = path
         if (p != null) {
             p.forEachIndexed { i, n -> pos[n] = Triple(-0.78f + 1.56f * (if (p.size == 1) .5f else i / (p.size - 1f)), if (i % 2 == 0) -0.18f else 0.18f, if (i == 0 || i == p.lastIndex) 0 else 1) }
@@ -569,6 +569,7 @@ private fun PeopleList(bookId: String, intel: Intel, t: Int, onPick: (String) ->
                     Column(Modifier.weight(1f)) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (p.group.isNotBlank()) Text(p.group, color = groupColor(p.group), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (p.name == intel.narrator && intel.pov == "first") Text("рассказчик · «я»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                         if (p.vol.isNotBlank()) Text("знаком по «${p.vol}»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val alias = if (q.isNotBlank() && !p.name.contains(q, true)) p.aliases.firstOrNull { it.contains(q, true) } else null
                         alias?.let { Text("«$it» — это он(а)", style = MaterialTheme.typography.labelSmall) }

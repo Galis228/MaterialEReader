@@ -48,7 +48,10 @@ private val FOE = Color(0xFFD0453A)
 private val MID = Color(0xFF7D8590)
 
 /** The main hero: the most mentioned person by this moment. */
-internal fun mainHero(intel: Intel, t: Int): IPerson? = intel.people.values.filter { it.first <= t && !it.cameo }.maxByOrNull { it.mentions }
+internal fun mainHero(intel: Intel, t: Int): IPerson? =
+    // a book told by «я»: the narrator is the hero
+    intel.narrator.takeIf { intel.pov == "first" }?.let { intel.people[it] }?.takeIf { it.first <= t }
+        ?: intel.people.values.filter { it.first <= t && !it.cameo }.maxByOrNull { it.mentions }
 
 /** Which side a person is on, seen from [hero]: "hero", "ally", "foe" or "mid". */
 internal fun sideOf(intel: Intel, hero: String, p: IPerson, t: Int, rels: List<io.github.galis228.materialereader.ai.IRel>): String {
@@ -165,6 +168,7 @@ private fun Dossier(bookId: String, intel: Intel, t: Int, center: String?, onCen
                                 SideChip(sl, sc)
                                 if (p.group.isNotBlank()) SideChip(p.group, groupColor(p.group))
                                 if (p.vol.isNotBlank()) SideChip("из «${p.vol}»", MaterialTheme.colorScheme.tertiary)
+                                if (p.name == intel.narrator && intel.pov == "first") SideChip("рассказчик · «я»", MaterialTheme.colorScheme.secondary)
                             }
                             if (p.about.isNotBlank()) Text(p.about, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyLarge)
                             if (p.note.isNotBlank()) Text("✎ " + p.note, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)

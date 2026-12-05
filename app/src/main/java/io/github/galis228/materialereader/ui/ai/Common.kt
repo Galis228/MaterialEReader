@@ -93,7 +93,8 @@ fun initials(n: String) = n.split(' ').filter { it.isNotBlank() }.take(2).joinTo
 @Composable
 fun Avatar(name: String, color: Color, size: Int = 32, modifier: Modifier = Modifier) {
     Box(modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-        Text(initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size * .38f).sp, maxLines = 1)
+        // the nameless narrator of a book told by «я»
+        Text(if (name == io.github.galis228.materialereader.ai.NARRATOR) "Я" else initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size * .38f).sp, maxLines = 1)
     }
 }
 

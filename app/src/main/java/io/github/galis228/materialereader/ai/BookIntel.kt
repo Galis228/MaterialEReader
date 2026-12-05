@@ -57,6 +57,9 @@ class IUnit(val index: Int, var title: String, val start: Int, val end: Int, var
 /** What an earlier volume of the series told: its title and number, and the recap of each part. */
 class PastVolume(val bookId: String, val title: String, val index: Float, val recaps: List<Pair<String, String>>, val people: Int, val events: Int)
 
+/** The card of a narrator whose name isn't known. */
+const val NARRATOR = "Рассказчик"
+
 class Intel(val bookId: String) {
     val units = ArrayList<IUnit>()
     val people = LinkedHashMap<String, IPerson>()
@@ -66,6 +69,11 @@ class Intel(val bookId: String) {
     val entries = LinkedHashMap<String, IEntry>()
     val themes = LinkedHashMap<String, ITheme>()
     val recaps = HashMap<Int, IRecap>()
+    /** "first" when the book is told by an «я»; [narrator] is that person's card («Рассказчик» until a name is heard). */
+    var pov = ""
+    var narrator = ""
+    /** The part where the narrator's name was first heard: before it, screens still say «Рассказчик». */
+    var narratorNamedAt = -1
     /** Earlier volumes of the series shown with this one (not saved): each volume and its recaps, part by part. */
     val past = ArrayList<PastVolume>()
     /** Families and sides of the book («Аудиторе», «Пацци», «шайка Вьери»): people's groups are picked from these. */
@@ -108,6 +116,7 @@ class Intel(val bookId: String) {
         themes.values.forEach { t -> t.weight.keys.removeAll { it > u }; t.moments.removeAll { it.first > u } }
         themes.values.removeAll { it.weight.isEmpty() && it.moments.isEmpty() }
         recaps.keys.removeAll { it > u }
+        if (narrator.isNotBlank() && narratorNamedAt > u && narrator in people && NARRATOR !in people) { IntelTidy.rename(this, narrator, NARRATOR); narrator = NARRATOR }
         return true
     }
 
@@ -143,7 +152,7 @@ class Intel(val bookId: String) {
 
     // ---- JSON ----
     fun toJson(): JSONObject = JSONObject().apply {
-        put("v", 3); put("updated", updatedAt); put("spent", spent); put("model", model); put("gm", groupsMode); put("st", setting); put("qv", qualityVersion); put("ck", JSONArray(checked.toList()))
+        put("v", 3); put("updated", updatedAt); put("spent", spent); put("model", model); put("gm", groupsMode); put("st", setting); put("qv", qualityVersion); put("pov", pov); put("nar", narrator); put("nat", narratorNamedAt); put("ck", JSONArray(checked.toList()))
         put("fam", JSONArray(families))
         put("sameP", JSONObject(samePeople as Map<*, *>)); put("notP", JSONArray(notPeople.toList()))
         put("sameL", JSONObject(samePlaces as Map<*, *>)); put("notL", JSONArray(notPlaces.toList()))
@@ -171,7 +180,7 @@ class Intel(val bookId: String) {
         fun fromJson(id: String, o: JSONObject): Intel = Intel(id).apply {
             updatedAt = o.optLong("updated"); spent = o.optDouble("spent", 0.0).takeIf { !it.isNaN() } ?: 0.0; model = o.optString("model")
             families += o.optJSONArray("fam").strings()
-            groupsMode = o.optBoolean("gm"); setting = o.optString("st"); qualityVersion = o.optInt("qv"); checked += o.optJSONArray("ck").strings()
+            groupsMode = o.optBoolean("gm"); setting = o.optString("st"); qualityVersion = o.optInt("qv"); pov = o.optString("pov"); narrator = o.optString("nar"); narratorNamedAt = o.optInt("nat", -1); checked += o.optJSONArray("ck").strings()
             o.optJSONObject("sameP")?.let { m -> m.keys().forEach { k -> samePeople[k] = m.optString(k) } }
             notPeople += o.optJSONArray("notP").strings()
             o.optJSONObject("sameL")?.let { m -> m.keys().forEach { k -> samePlaces[k] = m.optString(k) } }
@@ -494,6 +503,7 @@ class IntelRepo private constructor(private val ctx: Context) {
                     for ((m, group) in byModel) {
                         val t0 = group.first().task
                         val sys = system(group.toSet())
+                        if (intel.pov != "first" && TextFacts.firstPersonShare(text) >= FIRST_PERSON) lock.withLock { intel.pov = "first" }
                         val user = series + prompt(intel, u, text.take(ai.budgetWith(m)), group.toSet(), author)
                         val reply = patiently(id, done, todo.size) { ai.completeWith(m, t0, sys, user, maxOut = 1800) }
                         lock.withLock { intel.spent += cost(m, sys.length + user.length, reply.length); intel.model = ai.nameOf(m) }
@@ -545,14 +555,30 @@ class IntelRepo private constructor(private val ctx: Context) {
         // honest counts: whole words, every case form, a mention of the full name counted once
         val counts = nameSets.mapValues { (_, names) -> names.flatMap { TextFacts.positions(idx, it) }.toSet().size }
         val cands = TextFacts.candidates(idx, 4)
+        // a book told by «я»: found in what was read, and the cards of «я», «главный герой» and the like become one
+        val firstShare = TextFacts.firstPersonShare(text)
+        lock.withLock {
+            if (intel.pov != "first" && firstShare >= FIRST_PERSON) intel.pov = "first"
+            if (intel.pov == "first") {
+                if (intel.narrator.isBlank()) intel.narrator = NARRATOR
+                val alike = intel.people.keys.filter { it != intel.narrator && isNarratorWord(it) }
+                if (intel.narrator !in intel.people) {
+                    val from = alike.firstOrNull()
+                    if (from != null) IntelTidy.rename(intel, from, intel.narrator)
+                    else intel.people[intel.narrator] = IPerson(intel.narrator, "", "Рассказывает историю от первого лица", mutableSetOf("я"), 0, 0, mutableSetOf(0), "")
+                }
+                intel.people.keys.filter { it != intel.narrator && isNarratorWord(it) }.forEach { IntelTidy.mergePeople(intel, it, intel.narrator) }
+            }
+        }
         lock.withLock {
             counts.forEach { (n, c) -> if (c > 0) intel.people[n]?.mentions = c }
+            if (intel.pov == "first") intel.people[intel.narrator]?.let { it.mentions = maxOf(it.mentions, TextFacts.firstPersonCount(text)); it.minor = false; it.cameo = false }
             val top = intel.people.values.maxOfOrNull { it.mentions } ?: 0
             intel.people.values.forEach { p -> if (!TextFacts.minorByCounts(p.mentions, p.units.size, top)) p.minor = false }
         }
         val stemOf = lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(14).associate { it.name to (TextFacts.nameStems(it.name).lastOrNull() ?: "") } }
         val pairs = TextFacts.together(paras, stemOf.values.filter { it.isNotBlank() })
-        class Gap(val missing: List<TextFacts.Candidate>, val lonely: List<Pair<String, String>>, val weak: List<String>, val groups: Boolean, val cameos: Boolean)
+        class Gap(val missing: List<TextFacts.Candidate>, val lonely: List<Pair<String, String>>, val weak: List<String>, val groups: Boolean, val cameos: Boolean, val narrator: Boolean = false)
         val gap = lock.withLock {
             val known = intel.people.values.flatMap { p -> (listOf(p.name) + p.aliases).flatMap { TextFacts.nameStems(it) } }.toSet()
             val topC = cands.firstOrNull()?.count ?: 0
@@ -573,9 +599,9 @@ class IntelRepo private constructor(private val ctx: Context) {
             // only real families count: a label the AI made up for unrelated people is not one
             val fam = intel.people.values.filter { it.group.isNotBlank() }.groupBy { it.group }.count { (g, m) -> m.size >= 2 && IntelRules.isRealFamily(g, m, intel.rels) }
             val groups = !intel.groupsMode && intel.people.size >= 6 && fam < 2
-            Gap(missing, lonely, weak, groups, intel.qualityVersion < QUALITY_VERSION && intel.people.size >= 4)
+            Gap(missing, lonely, weak, groups, intel.qualityVersion < QUALITY_VERSION && intel.people.size >= 4, intel.pov == "first" && intel.narrator == NARRATOR && intel.qualityVersion < QUALITY_VERSION)
         }
-        if (gap.missing.isEmpty() && gap.lonely.isEmpty() && gap.weak.isEmpty() && !gap.groups && !gap.cameos) { lock.withLock { intel.qualityVersion = QUALITY_VERSION }; save(intel); return }
+        if (gap.missing.isEmpty() && gap.lonely.isEmpty() && gap.weak.isEmpty() && !gap.groups && !gap.cameos && !gap.narrator) { lock.withLock { intel.qualityVersion = QUALITY_VERSION }; save(intel); return }
         fun around(name: String, n: Int): String = TextFacts.positions(idx, name).take(n)
             .joinToString(" … ") { k -> text.substring(maxOf(0, k - 140), minOf(text.length, k + 160)).replace('\n', ' ') }
         val known = lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(40).joinToString("; ") { it.name } }
@@ -602,6 +628,11 @@ class IntelRepo private constructor(private val ctx: Context) {
                 append("\nКТО ИЗ НИХ ЛИШЬ УПОМИНАЕТСЯ — реальные исторические лица, знаменитости, писатели, философы, боги, на кого ссылаются, но кто сам не действует в сюжете книги → mentioned\n")
                 append(lock.withLock { intel.people.values.sortedByDescending { it.mentions }.take(50).joinToString("; ") { "${it.name} — ${it.about.take(50)}" } }).append("\n")
             }
+            if (gap.narrator) {
+                append("\nКНИГА ОТ ПЕРВОГО ЛИЦА. «Я» — рассказчик, его карточка «$NARRATOR». Если в отрывках его называют по имени (обращаются к нему, он представляется) → \"narrator\":\"Имя\". ")
+                append("Кто из известных персонажей на самом деле и есть рассказчик (то же лицо под другим словом: «главный герой», «я») → \"narrator_same\":[\"имя\"].\n")
+                append(lock.withLock { TextFacts.firstPersonLines(text, 6) }).append("\n")
+            }
             if (gap.groups) append("\nСЕМЕЙ В КНИГЕ НЕТ — разложи людей на 3–6 групп по смыслу (например «Главный герой и близкие», «Исторические лица», «Собеседники», «Учёные») → groups\n").append(groupList).append("\n")
         }
         val ai = Ai.get(ctx)
@@ -624,6 +655,18 @@ class IntelRepo private constructor(private val ctx: Context) {
                         sex = p.optString("sx").lowercase().takeIf { it == "m" || it == "f" } ?: "")
                 }
                 o.optJSONArray("not").strs().forEach { intel.checked += it }
+                if (intel.pov == "first") {
+                    o.optJSONArray("narrator_same").strs().forEach { n -> intel.person(n)?.takeIf { it.name != intel.narrator }?.let { IntelTidy.mergePeople(intel, it.name, intel.narrator) } }
+                    val heard = o.optString("narrator").trim()
+                    if (heard.length >= 2 && intel.narrator == NARRATOR && !isNarratorWord(heard) && !IntelRules.looksNameless(heard) && !IntelRules.isAuthor(heard, author)) {
+                        val to = canonical(intel, heard)
+                        // the part where the name is first heard in the text
+                        val at = intel.units.firstOrNull { u -> u.doneTo > u.start && (u.start until minOf(u.doneTo, upTo)).any { b -> TextFacts.count(book.blocks[b].text, heard) > 0 } }?.index ?: 0
+                        if (to in intel.people && to != NARRATOR) IntelTidy.mergePeople(intel, NARRATOR, to) else IntelTidy.rename(intel, NARRATOR, to)
+                        intel.people[to]?.aliases?.add(NARRATOR)
+                        intel.narrator = to; intel.narratorNamedAt = at
+                    }
+                }
                 o.optJSONArray("mentioned").strs().forEach { n -> intel.person(n)?.let { p -> p.cameo = true; p.minor = true } }
                 o.optJSONArray("rels").objs().forEach { r ->
                     val a = intel.people[canonical(intel, r.optString("a"))]; val b = intel.people[canonical(intel, r.optString("b"))]
@@ -688,7 +731,7 @@ class IntelRepo private constructor(private val ctx: Context) {
                 val keepB = IntelRules.looksNameless(a) && !IntelRules.looksNameless(b) || (IntelRules.looksNameless(a) == IntelRules.looksNameless(b) && pb.mentions >= pa.mentions)
                 if (keepB) IntelTidy.mergePeople(intel, a, b) else IntelTidy.mergePeople(intel, b, a)
             }
-            o.optJSONArray("not_people").strs().forEach { n -> intel.person(n)?.takeIf { it.name.equals(n, true) }?.let { IntelTidy.notAPerson(intel, it.name) } }
+            o.optJSONArray("not_people").strs().forEach { n -> intel.person(n)?.takeIf { it.name.equals(n, true) && it.name != intel.narrator }?.let { IntelTidy.notAPerson(intel, it.name) } }
             val top = intel.people.values.maxOfOrNull { it.mentions } ?: 0
             // the AI may call someone «passing» — the text decides: many mentions in many parts is never episodic
             o.optJSONArray("minor").strs().forEach { n -> intel.people[n]?.let { p -> if (TextFacts.minorByCounts(p.mentions, p.units.size, top)) p.minor = true } }
@@ -802,6 +845,7 @@ class IntelRepo private constructor(private val ctx: Context) {
 
     private fun prompt(i: Intel, u: IUnit, text: String, parts: Set<IntelPart>, author: String): String = buildString {
         if (author.isNotBlank()) append("Автор книги (не персонаж): ").append(author).append("\n")
+        if (i.pov == "first") append(narratorNote(i)).append(if (IntelPart.RECAP in parts) "В пересказах называй его «рассказчик» (или по имени, если оно известно), не «главный герой» и не «автор».\n" else "")
         if (IntelPart.PEOPLE in parts && i.families.isNotEmpty()) append("Семьи и стороны книги (поле g выбирай из них; новую добавляй, только если это действительно новая семья или сторона): ").append(i.families.joinToString("; ")).append("\n")
         if (i.notPeople.isNotEmpty()) append("НЕ персонажи, не добавляй: ").append(i.notPeople.take(40).joinToString("; ")).append("\n")
         if (i.samePeople.isNotEmpty()) append("Одни и те же люди: ").append(i.samePeople.entries.take(40).joinToString("; ") { "${it.key} = ${it.value}" }).append("\n")
@@ -841,6 +885,7 @@ class IntelRepo private constructor(private val ctx: Context) {
     private fun canonical(i: Intel, raw: String): String {
         val n = raw.trim().trim('«', '»', '"', '.')
         if (n.isEmpty()) return n
+        if (i.pov == "first" && i.narrator.isNotBlank() && isNarratorWord(n)) return i.narrator
         i.people[n]?.let { return it.name }
         i.people.values.firstOrNull { p -> p.aliases.any { it.equals(n, true) } }?.let { return it.name }
         val words = n.lowercase().split(' ').filter { it.length > 2 }.toSet()
@@ -868,9 +913,23 @@ class IntelRepo private constructor(private val ctx: Context) {
     private fun merge(i: Intel, unit: Int, o: JSONObject, text: String, parts: Set<IntelPart>, author: String) {
         fun JSONArray?.objs() = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
         fun JSONArray?.strs() = if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() } }
+        if (IntelPart.PEOPLE in parts && i.pov == "first") {
+            // the narrator: one card, and its name once the book says it
+            if (i.narrator.isBlank()) i.narrator = NARRATOR
+            if (i.narrator !in i.people) i.people[i.narrator] = IPerson(i.narrator, "", "Рассказывает историю от первого лица", mutableSetOf("я"), unit, 0, mutableSetOf(unit), "")
+            val heard = o.optString("narrator").trim().trim('«', '»', '"')
+            if (heard.length >= 2 && i.narrator == NARRATOR && !isNarratorWord(heard) && !IntelRules.isAuthor(heard, author) && !IntelRules.looksNameless(heard)) {
+                val to = canonical(i, heard)
+                if (to in i.people && to != NARRATOR) IntelTidy.mergePeople(i, NARRATOR, to) else IntelTidy.rename(i, NARRATOR, to)
+                i.people[to]?.aliases?.add(NARRATOR)
+                i.narrator = to; i.narratorNamedAt = unit
+            }
+            i.people[i.narrator]?.let { n -> n.units += unit; n.mentions += TextFacts.firstPersonCount(text); n.minor = false; n.cameo = false }
+        }
         if (IntelPart.PEOPLE in parts) {
             o.optJSONArray("people").objs().forEach { p ->
                 val name = canonical(i, p.optString("n")); if (name.length < 2) return@forEach
+                if (name == i.narrator && i.pov == "first") { i.people[name]?.let { n -> TextFacts.cleanAbout(p.optString("a")).takeIf { !TextFacts.weakAbout(it) }?.let { n.about = it }; if (n.sex.isBlank()) n.sex = p.optString("sx").lowercase().takeIf { it == "m" || it == "f" } ?: "" }; return@forEach }
                 if (name in i.notPeople || IntelRules.isAuthor(name, author)) return@forEach
                 val have = i.people[name]
                 val m = TextFacts.count(text, name)
@@ -954,7 +1013,19 @@ class IntelRepo private constructor(private val ctx: Context) {
         private const val SCHEMA_RECAP = "\"recap\": {\"line\":\"суть куска одной фразой\",\"kid\":\"то же простыми словами для ребёнка\",\"d\":\"пересказ 3–5 предложений\",\"who\":[\"кто впервые появился\"],\"ch\":[\"что изменилось, коротко\"],\"open\":\"открытый вопрос, который оставляет кусок\",\"key\":\"ключевой момент, до 8 слов\",\"quote\":\"одна короткая дословная цитата из текста\",\"q\":{\"q\":\"вопрос на понимание\",\"o\":[\"верный ответ\",\"неверный\",\"неверный\"]}}\n"
 
         /** Bump when the quality check learns something new: books read before get it once. */
-        private const val QUALITY_VERSION = 2
+        private const val QUALITY_VERSION = 3
+        /** Share of «я / меня / мой» among the personal pronouns of the narration that makes a book first-person. */
+        private const val FIRST_PERSON = .3f
+        private val NARRATOR_WORDS = setOf("я", "рассказчик", "рассказчица", "главный герой", "главная героиня", "протагонист", "герой-рассказчик", "повествователь", "автор-рассказчик", "безымянный рассказчик", "narrator", "i", "me")
+        fun isNarratorWord(s: String) = s.trim().lowercase().trim('«', '»', '"', '.').let { it in NARRATOR_WORDS || it.startsWith("рассказчик") }
+
+        /** What the AI is told about a book told by «я». */
+        fun narratorNote(i: Intel): String = buildString {
+            append("ПОВЕСТВОВАНИЕ ОТ ПЕРВОГО ЛИЦА. «Я» в тексте — рассказчик, персонаж книги (не автор книги). ")
+            if (i.narrator.isBlank() || i.narrator == NARRATOR) append("Его имя пока не названо: в people, rels и events он «$NARRATOR» (ровно так). «Я», «главный герой», «протагонист» — это он; связи вида «мой брат» записывай как связь «$NARRATOR» с этим человеком. Если в этом куске прозвучало его имя (к нему обратились, он представился), добавь ключ \"narrator\":\"Имя\". ")
+            else append("Рассказчик — «${i.narrator}» (пиши так); «я» в тексте — это он. ")
+            append("Если в разных главах рассказывают разные люди, «я» — тот, кто рассказывает в этом куске.\n")
+        }
         private const val QUALITY = "Ты проверяешь данные о персонажах книги по отрывкам текста. Отвечай ТОЛЬКО одним JSON-объектом без markdown. Ключи:\n" +
             "\"people\": [{\"n\":\"полное имя\",\"sx\":\"m|f\",\"g\":\"семья или сторона, если есть\",\"a\":\"кто это для сюжета, 6–15 слов, без слова «персонаж»\",\"al\":[\"другие имена\"]}] — только люди (и разумные существа) из списка частых имён,\n" +
             "\"not\": [\"слово\"] — частые имена, которые не люди (места, названия, предметы),\n" +
