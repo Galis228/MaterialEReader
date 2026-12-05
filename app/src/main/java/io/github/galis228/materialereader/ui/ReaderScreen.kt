@@ -138,6 +138,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.composed
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -282,6 +288,14 @@ private fun BookReader(
             kotlinx.coroutines.delay(2_000)
         }
         AmbientSound.stop()
+    }
+    // «Дочитать главу»: once the next chapter begins (or the book ends) the screen fades out over a minute
+    var sleepChapter by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(sleepChapter) {
+        val target = sleepChapter ?: return@LaunchedEffect
+        snapshotFlow { ctl.block }.first { it >= target }
+        sleepChapter = null
+        bedtimeEnd = System.currentTimeMillis() + 60_000L
     }
     val books by library.books.collectAsState()
     val bookmarks = books.firstOrNull { it.id == id }?.bookmarks.orEmpty()
@@ -523,12 +537,68 @@ private fun BookReader(
         scope.launch { kotlinx.coroutines.delay(450); rulerToEdge(top = dir > 0) }
         return true
     }
+    // ---- paragraph focus: the paragraph being read stays bright, the rest of the page fades ----
+    var focusBlock by remember { mutableStateOf<Int?>(null) }
+    var focusFromEnd by remember { mutableStateOf(false) }
+    var focusTick by remember { mutableIntStateOf(0) } // the text's places on screen aren't state: redraw once they are known
+    fun textOnScreen(): List<Int> = hits.visible()
+        .filter { h -> book.blocks.getOrNull(h.block)?.kind in FOCUS_KINDS && h.rect.bottom > 0f && h.rect.top < rootH }
+        .sortedBy { it.rect.top }.map { it.block }.distinct()
+    LaunchedEffect(settings.focusPara, settings.mode) {
+        if (!settings.focusPara) { focusBlock = null; return@LaunchedEffect }
+        snapshotFlow { Triple(ctl.block, ctl.char, scrollOffset) }.collectLatest {
+            if (settings.mode == ReadMode.SCROLL) {
+                kotlinx.coroutines.delay(150)
+                // in a scroll the paragraph at about a third of the screen is the one being read
+                val line = rootH * 0.35f
+                focusBlock = hits.visible().filter { h -> book.blocks.getOrNull(h.block)?.kind in FOCUS_KINDS }
+                    .minByOrNull { h -> if (line in h.rect.top..h.rect.bottom) 0f else minOf(abs(h.rect.top - line), abs(h.rect.bottom - line)) }?.block
+            } else {
+                kotlinx.coroutines.delay(380)
+                val vis = textOnScreen()
+                focusBlock = if (focusFromEnd) vis.lastOrNull() else vis.firstOrNull()
+                focusFromEnd = false
+            }
+            focusTick++
+        }
+    }
+    /** A volume key with paragraph focus on: the next paragraph, and the next page after the last one. */
+    fun focusStep(dir: Int): Boolean {
+        if (!settings.focusPara || settings.mode != ReadMode.PAGES || sheet != null) return false
+        val vis = textOnScreen()
+        val i = vis.indexOf(focusBlock)
+        if (i >= 0 && i + dir in vis.indices) { focusBlock = vis[i + dir]; focusTick++; return true }
+        focusFromEnd = dir < 0
+        ctl.turn(dir)
+        return true
+    }
+    // ---- «где я остановился»: the line reading stopped at is marked for a few seconds after opening ----
+    var resumeAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var resumeShown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!settings.resumeMark || (startBlock == 0 && startChar == 0 && startOffset == 0)) return@LaunchedEffect
+        kotlinx.coroutines.delay(700)
+        val piece = hits.piecesOf(startBlock).filter { it.layout != null }.minByOrNull { abs(it.startChar - startChar) } ?: return@LaunchedEffect
+        val at = (startChar - piece.startChar).coerceAtLeast(0)
+        val box = piece.boxOf(piece.startChar + at, piece.startChar + at + 1)?.translate(piece.rect.topLeft) ?: return@LaunchedEffect
+        // scrolled into the paragraph: the first line still on screen
+        val top = if (box.top < 0f) piece.rect.top + ((-piece.rect.top) / box.height).toInt().plus(1) * box.height else box.top
+        if (top > rootH - box.height) return@LaunchedEffect
+        resumeAt = androidx.compose.ui.geometry.Rect(piece.rect.left, top, piece.rect.right, top + box.height)
+        resumeShown = true
+        kotlinx.coroutines.delay(5_000)
+        resumeShown = false
+    }
+    LaunchedEffect(Unit) { snapshotFlow { ctl.block to ctl.char }.drop(1).collect { if (ctl.block != startBlock || abs(ctl.char - startChar) > 0) resumeShown = false } }
+    // ---- a finger along the edge: left for brightness, right for the warm filter ----
+    var edgeBright by remember { mutableStateOf<Float?>(null) }
+    var edgeWarm by remember { mutableStateOf<Float?>(null) }
     val volOn = settings.volumeKeys || (rulerCfg.on && rulerCfg.vol)
     DisposableEffect(volOn) {
         VolumeKeys.enabled = volOn
         onDispose { VolumeKeys.enabled = false }
     }
-    val onVolume = rememberUpdatedState<(Int) -> Unit> { dir -> if (!rulerVolume(dir)) ctl.turn(dir) }
+    val onVolume = rememberUpdatedState<(Int) -> Unit> { dir -> if (!rulerVolume(dir) && !focusStep(dir)) ctl.turn(dir) }
     LaunchedEffect(Unit) { VolumeKeys.events.collect { onVolume.value(it) } }
     // a new page: the ruler goes back to its first line
     val toTop = rememberUpdatedState { if (rulerCfg.on && rulerCfg.top && settings.mode == ReadMode.PAGES) rulerToEdge(top = true) }
@@ -536,6 +606,7 @@ private fun BookReader(
     // a double tap on a line puts the ruler there; otherwise the double tap does what's set
     val dblAction = rememberUpdatedState<((Offset) -> Unit)?>(when {
         rulerCfg.on -> { p -> rulerAtLine(p.y)?.let { commitRuler(it) } }
+        settings.focusPara -> { p -> hits.hitAt(p)?.block?.takeIf { book.blocks.getOrNull(it)?.kind in FOCUS_KINDS }?.let { focusBlock = it; focusTick++ } }
         settings.doubleTap == TapAction.NONE -> null
         else -> { _ -> act(settings.doubleTap) }
     })
@@ -557,12 +628,16 @@ private fun BookReader(
 
     // Reader brightness (null = follow the system)
     val view = LocalView.current
-    DisposableEffect(settings.brightness) {
+    val brightNow = edgeBright ?: settings.brightness
+    LaunchedEffect(brightNow) {
         val window = (view.context as Activity).window
         val lp = window.attributes
-        lp.screenBrightness = if (settings.brightness < 0f) android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            else settings.brightness.coerceIn(0.01f, 1f)
+        lp.screenBrightness = if (brightNow < 0f) android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            else brightNow.coerceIn(0.01f, 1f)
         window.attributes = lp
+    }
+    DisposableEffect(Unit) {
+        val window = (view.context as Activity).window
         onDispose {
             val l = window.attributes; l.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; window.attributes = l
         }
@@ -575,7 +650,19 @@ private fun BookReader(
         onPinch = { r -> pinchSize = (settings.fontSize * r).coerceIn(12f, 40f) },
         onPinchEnd = { r -> pinchSize = null; onSettings(settings.copy(fontSize = (settings.fontSize * r).roundToInt().toFloat().coerceIn(12f, 40f))) },
         onSwipe = { up -> act(if (up) settings.twoFingerUp else settings.twoFingerDown) },
-    )) {
+    ).edgeSwipe(settings.edgeSwipe && !settings.simpleMode && sheet == null && pageSel == null,
+        onStart = { left ->
+            if (left) edgeBright = settings.brightness.takeIf { it >= 0f } ?: systemBrightness(ctx)
+            else edgeWarm = settings.warmth
+        },
+        onDrag = { left, d ->
+            if (left) edgeBright = ((edgeBright ?: 0.5f) + d * 1.3f).coerceIn(0.01f, 1f)
+            else edgeWarm = ((edgeWarm ?: 0f) + d * 1.3f).coerceIn(0f, 1f)
+        },
+        onEnd = { left ->
+            if (left) edgeBright?.let { onSettings(settings.copy(brightness = it)) } else edgeWarm?.let { onSettings(settings.copy(warmth = if (it < 0.02f) 0f else it)) }
+            scope.launch { kotlinx.coroutines.delay(600); edgeBright = null; edgeWarm = null }
+        })) {
         CompositionLocalProvider(LocalBlockHits provides hits, LocalHighlights provides hlMap, LocalPageDark provides colors.isDark,
             LocalPageAccent provides colors.accent, LocalTapAt provides tapAt, LocalBionic provides settings.bionic,
             LocalDropCap provides settings.dropCap, LocalBookForCaps provides book, LocalDoubleTap provides onDoubleTap,
@@ -585,7 +672,35 @@ private fun BookReader(
                 ReadMode.PAGES -> PagedContent(book, settings, colors, ctl, onTap, onLongPress)
             }
         }
-        if (settings.warmth > 0.01f) Box(Modifier.fillMaxSize().background(Color(0xFFFF8F00).copy(alpha = settings.warmth * 0.28f)))
+        if (settings.focusPara && sheet == null) {
+            val fb = focusBlock
+            Canvas(Modifier.fillMaxSize()) {
+                focusTick; scrollOffset; ctl.char // redraw when the page or the scroll moves
+                val pad = 6.dp.toPx(); val r = 8.dp.toPx()
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    fb?.let { hits.piecesOf(it) }.orEmpty().forEach { h ->
+                        addRoundRect(androidx.compose.ui.geometry.RoundRect(h.rect.inflate(pad), androidx.compose.ui.geometry.CornerRadius(r)))
+                    }
+                }
+                clipPath(path, androidx.compose.ui.graphics.ClipOp.Difference) {
+                    drawRect(colors.bg.copy(alpha = 0.62f))
+                }
+            }
+        }
+        val warmNow = edgeWarm ?: settings.warmth
+        if (warmNow > 0.01f) Box(Modifier.fillMaxSize().background(Color(0xFFFF8F00).copy(alpha = warmNow * 0.28f)))
+        resumeAt?.let { r ->
+            AnimatedVisibility(resumeShown && !uiVisible, enter = fadeIn(), exit = fadeOut(tween(900))) {
+                ResumeMark(r, colors)
+            }
+        }
+        if (edgeBright != null || edgeWarm != null) androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(20.dp), color = colors.panel, contentColor = colors.text, shadowElevation = 6.dp,
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Text(edgeBright?.let { "☀  Яркость ${(it * 100).roundToInt()}%" } ?: "🔥  Тёплый фильтр ${((edgeWarm ?: 0f) * 100).roundToInt()}%",
+                Modifier.padding(horizontal = 22.dp, vertical = 12.dp), fontSize = 16.sp)
+        }
         pinchSize?.let { sz ->
             androidx.compose.material3.Surface(shape = RoundedCornerShape(20.dp), color = colors.panel, contentColor = colors.text, shadowElevation = 6.dp,
                 modifier = Modifier.align(Alignment.Center)) {
@@ -721,9 +836,14 @@ private fun BookReader(
         val marked = bookmarks.any { it.block == ctl.block && abs(it.charPos - ctl.char) < 400 }
         val menuActs = MenuActs(
             autoOn = ctl.autoScroll, onAuto = { if (ctl.autoScroll) ctl.autoScroll = false else { uiVisible = false; ctl.autoScroll = true } },
-            sleepOn = bedtimeEnd != null, onSleep = {
+            sleepOn = bedtimeEnd != null || sleepChapter != null, onSleep = {
                 uiVisible = false
-                bedtimeEnd = if (bedtimeEnd != null) null else System.currentTimeMillis() + settings.bedtimeMinutes * 60_000L
+                if (bedtimeEnd != null || sleepChapter != null) { bedtimeEnd = null; sleepChapter = null }
+                else bedtimeEnd = System.currentTimeMillis() + settings.bedtimeMinutes * 60_000L
+            },
+            sleepChapterOn = sleepChapter != null, onSleepChapter = {
+                uiVisible = false
+                sleepChapter = book.chapters.firstOrNull { it.startBlock > ctl.block }?.startBlock ?: book.blocks.lastIndex
             },
             perBook = perBook, onPerBook = onPerBook,
         )
@@ -946,7 +1066,7 @@ private fun ScrollContent(
 @Composable
 private fun rememberSpecs(s: ReaderSettings, c: PageColors): Map<Block.Kind, BlockSpec> {
     val density = LocalDensity.current
-    return remember(s.fontSize, s.lineHeight, s.font.family(), s.justify, s.hyphenate, c, density) {
+    return remember(s.fontSize, s.lineHeight, s.font.family(), s.justify, s.hyphenate, s.letterSpacing, s.hangPunct, s.chapterDecor, c, density) {
         Block.Kind.entries.associateWith { blockSpec(it, s, c.text, c.muted, density) }
     }
 }
@@ -984,11 +1104,17 @@ private fun SliceText(block: Block, index: Int, spec: BlockSpec, first: Boolean)
         return
     }
     val noteColor = LocalNoteColor.current
+    val decorMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
     val text = remember(block, hls, accent, dark, bionic, cap, noteColor) { styledSlice(block, 0, block.text.length, accent, hls, dark, bionic, cap, noteColor) }
     with(d) {
         Text(
-            text, style = spec.forSlice(0), onTextLayout = { layout = it },
+            text, style = spec.forSlice(0, text), onTextLayout = { layout = it },
             modifier = Modifier.fillMaxWidth()
+                .then(if (spec.decorH > 0f && block.kind == Block.Kind.HEADING) Modifier.drawWithContent {
+                    drawContent()
+                    drawChapterDecor(spec.decor, decorMeasurer, size.width / 2f, size.height - spec.bottom + 4f * density,
+                        spec.decorH, spec.style.fontSize.value / 1.3f, spec.style.color)
+                } else Modifier)
                 .padding(
                     top = spec.topOnPage(first).toDp(), bottom = spec.bottom.toDp(),
                     start = spec.padStart.toDp(), end = spec.padEnd.toDp(),
@@ -1000,7 +1126,10 @@ private fun SliceText(block: Block, index: Int, spec: BlockSpec, first: Boolean)
 
 // ---------------- Page mode ----------------
 
-private data class PageKey(val w: Int, val h: Int, val size: Float, val line: Float, val font: Any, val justify: Boolean, val hyph: Boolean, val bionic: Boolean, val cap: Boolean)
+private data class PageKey(
+    val w: Int, val h: Int, val size: Float, val line: Float, val font: Any, val justify: Boolean, val hyph: Boolean, val bionic: Boolean, val cap: Boolean,
+    val letter: Float = 0f, val hang: Boolean = false, val decor: io.github.galis228.materialereader.data.ChapterDecor = io.github.galis228.materialereader.data.ChapterDecor.NONE,
+)
 
 /** Last pagination, so reopening the same book with the same layout is instant. */
 /** Low memory: forget the laid-out pages of the last book (they are rebuilt on open). */
@@ -1033,7 +1162,7 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
         val colH = maxHeight - topPad - bottomPad
         val wPx = with(density) { colW.roundToPx() }
         val hPx = with(density) { colH.roundToPx() }
-        val key = PageKey(wPx, hPx, s.fontSize, s.lineHeight, s.font.family(), s.justify, s.hyphenate, s.bionic, s.dropCap)
+        val key = PageKey(wPx, hPx, s.fontSize, s.lineHeight, s.font.family(), s.justify, s.hyphenate, s.bionic, s.dropCap, s.letterSpacing, s.hangPunct, s.chapterDecor)
 
         var progress by remember { mutableFloatStateOf(0f) }
         val pages by produceState<List<Page>?>(PageCache.pages.takeIf { PageCache.key == book to key }, book, key) {
@@ -1195,9 +1324,9 @@ private fun PageView(page: Page, book: ParsedBook, specs: Map<Block.Kind, BlockS
                     y = top + box.height + spec.bottom
                     PlacedSlice(sl.block, null, Offset((width - box.width) / 2f, top), box.width, 0, BookImages.bitmap(book, b.src, box.width), box)
                 } else {
-                    val layout = measurer.measure(styledSlice(b, sl.start, sl.end, accent, highlights[sl.block].orEmpty(), dark, bionic,
-                        dropCap && sl.start == 0 && isDropCap(book, sl.block), noteColor),
-                        spec.forSlice(sl.start), constraints = Constraints.fixedWidth(w), skipCache = true)
+                    val styled = styledSlice(b, sl.start, sl.end, accent, highlights[sl.block].orEmpty(), dark, bionic,
+                        dropCap && sl.start == 0 && isDropCap(book, sl.block), noteColor)
+                    val layout = measurer.measure(styled, spec.forSlice(sl.start, styled), constraints = Constraints.fixedWidth(w), skipCache = true)
                     y = top + layout.size.height + spec.bottom
                     PlacedSlice(sl.block, layout, Offset(spec.padStart, top), w, sl.start)
                 }
@@ -1226,6 +1355,10 @@ private fun PageView(page: Page, book: ParsedBook, specs: Map<Block.Kind, BlockS
         ) {
             for (p in placed) {
                 p.layout?.let { drawText(it, topLeft = p.at) }
+                val spec = specs[book.blocks[p.block].kind]
+                if (spec != null && spec.decorH > 0f && p.layout != null && book.blocks[p.block].kind == Block.Kind.HEADING)
+                    drawChapterDecor(spec.decor, measurer, size.width / 2f, p.at.y + p.layout.size.height + 4f * density,
+                        spec.decorH, spec.style.fontSize.value / 1.3f, spec.style.color)
                 p.image?.let { img ->
                     drawImage(img, dstOffset = androidx.compose.ui.unit.IntOffset(p.at.x.toInt(), p.at.y.toInt()), dstSize = p.box)
                 }
@@ -1497,5 +1630,71 @@ private fun EndOfBookCard(id: String, onOpenBook: (String) -> Unit, onClose: () 
                 }
             }
         }, confirmButton = { androidx.compose.material3.TextButton(onClick = { picking = false }) { Text("Отмена") } })
+    }
+}
+
+/** Blocks paragraph focus can rest on. */
+private val FOCUS_KINDS = setOf(Block.Kind.PARAGRAPH, Block.Kind.QUOTE, Block.Kind.VERSE, Block.Kind.EPIGRAPH, Block.Kind.HEADING)
+
+/** The phone's own brightness as 0…1 (a rough guess: the system curve isn't linear). */
+private fun systemBrightness(ctx: android.content.Context): Float =
+    runCatching { android.provider.Settings.System.getInt(ctx.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f }
+        .getOrDefault(0.5f).coerceIn(0.01f, 1f)
+
+/**
+ * A finger sliding up or down along the left or right edge. The touch is watched before the page sees it and taken
+ * only once it clearly goes up or down, so taps on the edge still turn pages and sideways swipes still reach the pager.
+ * [onDrag] gets the move as a share of the screen's height, up = positive.
+ */
+private fun Modifier.edgeSwipe(
+    enabled: Boolean, onStart: (left: Boolean) -> Unit, onDrag: (left: Boolean, delta: Float) -> Unit, onEnd: (left: Boolean) -> Unit,
+): Modifier = composed {
+    if (!enabled) return@composed this
+    val start = rememberUpdatedState(onStart); val drag = rememberUpdatedState(onDrag); val end = rememberUpdatedState(onEnd)
+    pointerInput(Unit) {
+        val edge = 28.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val left = down.position.x < edge
+            if (!left && down.position.x <= size.width - edge) return@awaitEachGesture
+            var active = false
+            var acc = Offset.Zero
+            while (true) {
+                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (ev.changes.size > 1) break
+                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                if (!ch.pressed) { if (active) ch.consume(); break }
+                val d = ch.position - ch.previousPosition
+                if (!active) {
+                    acc += d
+                    val slop = viewConfiguration.touchSlop
+                    if (abs(acc.y) > slop && abs(acc.y) > abs(acc.x) * 1.5f) { active = true; start.value(left) }
+                    else if (abs(acc.x) > slop) break
+                }
+                if (active) { ch.consume(); drag.value(left, -d.y / size.height.coerceAtLeast(1)) }
+            }
+            if (active) end.value(left)
+        }
+    }
+}
+
+/** «Где я остановился»: a soft band over the line reading stopped at, with a mark in the margin and a short label. */
+@Composable
+private fun ResumeMark(r: androidx.compose.ui.geometry.Rect, c: PageColors) {
+    val d = LocalDensity.current
+    Box(Modifier.fillMaxSize()) {
+        with(d) {
+            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(0, r.top.roundToInt()) }.fillMaxWidth().height(r.height.toDp())
+                .background(c.accent.copy(alpha = 0.13f)))
+            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((r.left - 12.dp.toPx()).roundToInt().coerceAtLeast(2), r.top.roundToInt()) }
+                .size(4.dp, r.height.toDp()).background(c.accent, RoundedCornerShape(2.dp)))
+            val above = r.top > 48.dp.toPx()
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(12.dp), color = c.accent, contentColor = c.bg, shadowElevation = 2.dp,
+                modifier = Modifier.offset {
+                    androidx.compose.ui.unit.IntOffset(r.left.roundToInt(), if (above) (r.top - 30.dp.toPx()).roundToInt() else (r.bottom + 6.dp.toPx()).roundToInt())
+                },
+            ) { Text(if (above) "Продолжение отсюда ↓" else "Продолжение отсюда ↑", Modifier.padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp) }
+        }
     }
 }

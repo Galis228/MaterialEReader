@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.map
 enum class ReaderTheme(val label: String) { PAPER("Бумага"), LIGHT("Светлая"), DARK("Тёмная"), NIGHT("Ночь OLED"), YOU("Material You") }
 enum class ReaderFont(val label: String) {
     LITERATA("Literata"), PT_SERIF("PT Serif"), LORA("Lora"), GARAMOND("EB Garamond"),
-    PT_SANS("PT Sans"), FIRA("Fira Sans"), ANDIKA("Andika"), DYSLEXIC("OpenDyslexic — при дислексии"),
+    PT_SANS("PT Sans"), FIRA("Fira Sans"), ANDIKA("Andika"), GOLOS("Golos Text — легко читается"), DYSLEXIC("OpenDyslexic — при дислексии"),
     SERIF("Системный с засечками"), SANS("Системный"), MONO("Моно"), CUSTOM("Свой шрифт"),
 }
 enum class ReadMode(val label: String) { SCROLL("Прокрутка"), PAGES("Страницы") }
@@ -30,6 +30,11 @@ enum class ComicView(val label: String) { PAGES("Страницы"), PANELS("П�
 
 enum class AppColor(val label: String) { WALLPAPER("Из обоев"), COVER("Из обложки книги"), CLASSIC("Зелёная классика") }
 enum class DarkMode(val label: String) { SYSTEM("Как в системе"), LIGHT("Светлая"), DARK("Тёмная") }
+
+/** An ornament under chapter headings. */
+enum class ChapterDecor(val label: String, val glyph: String) {
+    NONE("Нет", ""), LINE("Линия", ""), FLEURON("Виньетка", "❦"), STARS("Звёздочки", "✦  ✦  ✦"), DOTS("Точки", "·   ·   ·"),
+}
 
 enum class Ambient(val label: String) { NONE("Тишина"), RAIN("Дождь"), FIRE("Камин"), SEA("Море"), WIND("Ветер") }
 
@@ -106,6 +111,17 @@ data class ReaderSettings(
     val aiLevel: Int = 1,
     /** Library screen layout. */
     val libraryLayout: LibraryLayout = LibraryLayout.TABS,
+    /** Extra space between letters, in em (0 = as the font is drawn). */
+    val letterSpacing: Float = 0f,
+    /** Paragraph focus: the paragraph being read stays bright, the rest of the page fades. */
+    val focusPara: Boolean = false,
+    /** On opening a book, mark for a few seconds the line where reading stopped. */
+    val resumeMark: Boolean = true,
+    /** Slide a finger up or down the left edge for brightness, the right edge for the warm filter. */
+    val edgeSwipe: Boolean = true,
+    val chapterDecor: ChapterDecor = ChapterDecor.NONE,
+    /** Hanging punctuation: quotes and dashes at the start of a line stand in the margin. */
+    val hangPunct: Boolean = false,
 )
 
 enum class LibraryLayout(val label: String) { TABS("Вкладки-полки"), ROWS("Полки рядами") }
@@ -173,6 +189,12 @@ class SettingsRepo(private val ctx: Context) {
         val amoled = booleanPreferencesKey("amoled")
         val aiLevel = androidx.datastore.preferences.core.intPreferencesKey("ai_level")
         val libLayout = stringPreferencesKey("library_layout")
+        val letterSp = floatPreferencesKey("letter_spacing")
+        val focusPara = booleanPreferencesKey("focus_para")
+        val resumeMark = booleanPreferencesKey("resume_mark")
+        val edgeSwipe = booleanPreferencesKey("edge_swipe")
+        val decor = stringPreferencesKey("chapter_decor")
+        val hang = booleanPreferencesKey("hang_punct")
     }
 
     val settings: Flow<ReaderSettings> = ctx.store.data.map { p -> p.toSettings() }
@@ -225,6 +247,10 @@ class SettingsRepo(private val ctx: Context) {
             amoled = this[K.amoled] ?: d.amoled,
             aiLevel = this[K.aiLevel] ?: d.aiLevel,
             libraryLayout = this[K.libLayout]?.let { runCatching { LibraryLayout.valueOf(it) }.getOrNull() } ?: d.libraryLayout,
+            letterSpacing = this[K.letterSp] ?: d.letterSpacing, focusPara = this[K.focusPara] ?: d.focusPara,
+            resumeMark = this[K.resumeMark] ?: d.resumeMark, edgeSwipe = this[K.edgeSwipe] ?: d.edgeSwipe,
+            chapterDecor = this[K.decor]?.let { runCatching { ChapterDecor.valueOf(it) }.getOrNull() } ?: d.chapterDecor,
+            hangPunct = this[K.hang] ?: d.hangPunct,
         )
     }
 
@@ -264,6 +290,8 @@ class SettingsRepo(private val ctx: Context) {
             it[K.noteColor] = s.noteColor
             it[K.appColor] = s.appColor.name; it[K.darkMode] = s.darkMode.name; it[K.amoled] = s.amoled
             it[K.aiLevel] = s.aiLevel; it[K.libLayout] = s.libraryLayout.name
+            it[K.letterSp] = s.letterSpacing; it[K.focusPara] = s.focusPara; it[K.resumeMark] = s.resumeMark; it[K.edgeSwipe] = s.edgeSwipe
+            it[K.decor] = s.chapterDecor.name; it[K.hang] = s.hangPunct
     }
 }
 

@@ -80,6 +80,8 @@ enum class RPane(val title: String, val icon: ImageVector) {
 class MenuActs(
     val autoOn: Boolean, val onAuto: () -> Unit,
     val sleepOn: Boolean, val onSleep: () -> Unit,
+    /** «Дочитать главу»: the screen goes dark once the chapter is finished. */
+    val sleepChapterOn: Boolean = false, val onSleepChapter: () -> Unit = {},
     val perBook: Boolean? = null, val onPerBook: (Boolean) -> Unit = {},
 )
 
@@ -132,6 +134,7 @@ fun ReaderPaneContent(p: RPane, s: ReaderSettings, onChange: (ReaderSettings) ->
                 ColorRow(NotePalette, s.noteColor) { onChange(s.copy(noteColor = it)) }
             }
             RPane.LIGHT -> {
+                SwitchRow("Свайп по краю: слева — яркость, справа — тёплый фильтр", s.edgeSwipe) { onChange(s.copy(edgeSwipe = it)) }
                 SwitchRow("Яркость как в системе", s.brightness < 0f) { onChange(s.copy(brightness = if (it) -1f else 0.5f)) }
                 if (s.brightness >= 0f) LabeledSlider("Яркость", s.brightness, 0.01f..1f, { "${(it * 100).roundToInt()}%" }) { onChange(s.copy(brightness = it)) }
                 LabeledSlider("Тёплый фильтр", s.warmth, 0f..1f, { if (it < 0.01f) "выкл" else "${(it * 100).roundToInt()}%" }) { onChange(s.copy(warmth = it)) }
@@ -154,11 +157,19 @@ fun ReaderPaneContent(p: RPane, s: ReaderSettings, onChange: (ReaderSettings) ->
                     PageAnim.entries.forEach { a -> FilterChip(selected = s.anim == a, onClick = { onChange(s.copy(anim = a)) }, label = { Text(a.label) }) }
                 }
                 LabeledSlider("Межстрочный интервал", s.lineHeight, 1.1f..2.2f, { "%.2f".format(it) }) { onChange(s.copy(lineHeight = (it * 20).roundToInt() / 20f)) }
+                LabeledSlider("Межбуквенный интервал", s.letterSpacing, 0f..0.12f, { if (it < 0.005f) "обычный" else "+%.2f em".format(it) }) { onChange(s.copy(letterSpacing = (it * 100).roundToInt() / 100f)) }
                 LabeledSlider("Поля", s.margin, 8f..48f, { "${it.roundToInt()} dp" }) { onChange(s.copy(margin = it.roundToInt().toFloat())) }
                 SwitchRow("Выравнивание по ширине", s.justify) { onChange(s.copy(justify = it)) }
                 SwitchRow("Перенос слов", s.hyphenate) { onChange(s.copy(hyphenate = it)) }
                 SwitchRow("Бионическое чтение (начала слов жирным)", s.bionic) { onChange(s.copy(bionic = it)) }
                 SwitchRow("Буквица в начале главы", s.dropCap) { onChange(s.copy(dropCap = it)) }
+                SwitchRow("Висячие кавычки в начале абзаца", s.hangPunct) { onChange(s.copy(hangPunct = it)) }
+                SwitchRow("Фокус на абзаце: остальной текст бледнее", s.focusPara) { onChange(s.copy(focusPara = it)) }
+                SwitchRow("Показывать, где я остановился", s.resumeMark) { onChange(s.copy(resumeMark = it)) }
+                Text("Украшение под заголовком главы", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    io.github.galis228.materialereader.data.ChapterDecor.entries.forEach { d -> FilterChip(selected = s.chapterDecor == d, onClick = { onChange(s.copy(chapterDecor = d)) }, label = { Text(d.label) }) }
+                }
                 SwitchRow("Без спойлеров: скрыть следующие главы и число страниц", s.noSpoilers) { onChange(s.copy(noSpoilers = it)) }
                 if (s.mode == ReadMode.PAGES) SwitchRow("Разворот в альбомной ориентации", s.twoPages) { onChange(s.copy(twoPages = it)) }
             }
@@ -182,6 +193,10 @@ fun ReaderPaneContent(p: RPane, s: ReaderSettings, onChange: (ReaderSettings) ->
                 Button(onClick = acts.onSleep, Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Bedtime, null)
                     Text(if (acts.sleepOn) "  Отменить таймер" else "  Начать: ${s.bedtimeMinutes} мин")
+                }
+                if (!acts.sleepOn) OutlinedButton(onClick = acts.onSleepChapter, Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.MenuBook, null)
+                    Text("  Дочитать главу и уснуть")
                 }
                 LabeledSlider("Таймер «перед сном»", s.bedtimeMinutes.toFloat(), 5f..60f, { "${it.roundToInt()} мин" }) { onChange(s.copy(bedtimeMinutes = (it / 5).roundToInt() * 5)) }
                 Text("Экран понемногу теплеет и гаснет, место в книге сохраняется.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -238,7 +253,7 @@ fun ReaderShade(
     val tiles = listOf(
         QTile(RPane.RULER, "Линейка", Icons.Rounded.Straighten, ruler.on, if (ruler.on) ruler.style.title else "Выкл") { onChange(s.copy(ruler = ruler.copy(on = !ruler.on).json())) },
         QTile(RPane.AUTO, "Автолистание", Icons.Rounded.PlayArrow, acts.autoOn, if (acts.autoOn) "Идёт · ${s.autoScrollLpm.roundToInt()} стр/мин" else "Выкл", acts.onAuto),
-        QTile(RPane.SLEEP, "Сон", Icons.Rounded.Bedtime, acts.sleepOn, if (acts.sleepOn) "Таймер идёт" else "${s.bedtimeMinutes} мин") { acts.onSleep() },
+        QTile(RPane.SLEEP, "Сон", Icons.Rounded.Bedtime, acts.sleepOn, if (acts.sleepChapterOn) "До конца главы" else if (acts.sleepOn) "Таймер идёт" else "${s.bedtimeMinutes} мин") { acts.onSleep() },
         QTile(RPane.SOUND, "Фоновый звук", Icons.Rounded.VolumeUp, s.ambient != Ambient.NONE, s.ambient.label) {
             onChange(s.copy(ambient = if (s.ambient == Ambient.NONE) Ambient.RAIN else Ambient.NONE))
         },

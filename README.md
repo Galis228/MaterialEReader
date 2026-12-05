@@ -15,4 +15,4 @@
 
 ## Шрифты
 
-Встроенные шрифты (Literata, PT Serif, PT Sans, Lora, EB Garamond, Fira Sans, Andika) распространяются по лицензии SIL Open Font License 1.1 — тексты лицензий в папке `fonts-licenses`.
+Встроенные шрифты (Literata, PT Serif, PT Sans, Lora, EB Garamond, Fira Sans, Andika, Golos Text, OpenDyslexic) распространяются по лицензии SIL Open Font License 1.1 — тексты лицензий в папке `fonts-licenses`.

@@ -168,6 +168,7 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
                     LabeledSlider("Межстрочный интервал", s.lineHeight, 1.1f..2.2f, { "%.2f".format(it) }) {
                         onChange(s.copy(lineHeight = (it * 20).roundToInt() / 20f))
                     }
+                    LabeledSlider("Межбуквенный интервал", s.letterSpacing, 0f..0.12f, { if (it < 0.005f) "обычный" else "+%.2f em".format(it) }) { onChange(s.copy(letterSpacing = (it * 100).roundToInt() / 100f)) }
                     LabeledSlider("Поля", s.margin, 8f..48f, { "${it.roundToInt()} dp" }) {
                         onChange(s.copy(margin = it.roundToInt().toFloat()))
                     }
@@ -175,6 +176,13 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
                     SwitchRow("Перенос слов", s.hyphenate) { onChange(s.copy(hyphenate = it)) }
                     SwitchRow("Бионическое чтение (начала слов жирным)", s.bionic) { onChange(s.copy(bionic = it)) }
                     SwitchRow("Буквица в начале главы", s.dropCap) { onChange(s.copy(dropCap = it)) }
+                    SwitchRow("Висячие кавычки в начале абзаца", s.hangPunct) { onChange(s.copy(hangPunct = it)) }
+                    SwitchRow("Фокус на абзаце: остальной текст бледнее", s.focusPara) { onChange(s.copy(focusPara = it)) }
+                    SwitchRow("Показывать, где я остановился", s.resumeMark) { onChange(s.copy(resumeMark = it)) }
+                    Text("Украшение под заголовком главы", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        io.github.galis228.materialereader.data.ChapterDecor.entries.forEach { d -> FilterChip(selected = s.chapterDecor == d, onClick = { onChange(s.copy(chapterDecor = d)) }, label = { Text(d.label) }) }
+                    }
                     SwitchRow("Без спойлеров: скрыть следующие главы и число страниц", s.noSpoilers) { onChange(s.copy(noSpoilers = it)) }
                     if (s.mode == ReadMode.SCROLL) {
                         SwitchRow("Двуязычный режим: перевод под абзацами", s.bilingual) { onChange(s.copy(bilingual = it)) }
@@ -188,6 +196,7 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
                     SwitchRow("Листать тапом по краям", s.tapToTurn) { onChange(s.copy(tapToTurn = it)) }
                     SwitchRow("Листать кнопками громкости", s.volumeKeys) { onChange(s.copy(volumeKeys = it)) }
                     SwitchRow("Не гасить экран", s.keepScreenOn) { onChange(s.copy(keepScreenOn = it)) }
+                    SwitchRow("Свайп по краю: слева — яркость, справа — тёплый фильтр", s.edgeSwipe) { onChange(s.copy(edgeSwipe = it)) }
                     SwitchRow("Одной рукой: тап в любом месте — дальше, у левого края — назад", s.oneHand) { onChange(s.copy(oneHand = it)) }
                     if (!s.oneHand) {
                         Text("Зоны тапов", style = MaterialTheme.typography.titleSmall)

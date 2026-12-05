@@ -31,25 +31,34 @@ data class Page(val slices: List<Slice>) {
  * Visual spec of a block kind, shared by measuring and drawing so pages match exactly.
  * All sizes in px.
  */
-data class BlockSpec(val style: TextStyle, val top: Float, val bottom: Float, val padStart: Float, val padEnd: Float)
+data class BlockSpec(
+    val style: TextStyle, val top: Float, val bottom: Float, val padStart: Float, val padEnd: Float,
+    /** Hanging punctuation: an opening quote at the start of a paragraph stands left of the indent. */
+    val hang: Boolean = false,
+    /** The ornament under a heading and the room kept for it (px, inside [bottom]). */
+    val decor: io.github.galis228.materialereader.data.ChapterDecor = io.github.galis228.materialereader.data.ChapterDecor.NONE,
+    val decorH: Float = 0f,
+)
 
 fun blockSpec(kind: Block.Kind, s: ReaderSettings, color: androidx.compose.ui.graphics.Color, muted: androidx.compose.ui.graphics.Color, density: Density): BlockSpec {
     val base = TextStyle(
         fontFamily = s.font.family(), fontSize = s.fontSize.sp, lineHeight = (s.fontSize * s.lineHeight).sp,
         color = color, hyphens = if (s.hyphenate) Hyphens.Auto else Hyphens.None, lineBreak = LineBreak.Paragraph,
+        letterSpacing = s.letterSpacing.coerceIn(0f, 0.2f).em,
         textAlign = if (s.justify) TextAlign.Justify else TextAlign.Start,
     )
     val dp = density.density
     // Paddings are drawn as whole pixels, so measure them as whole pixels too
     fun BlockSpec.whole() = copy(top = Math.round(top).toFloat(), bottom = Math.round(bottom).toFloat(),
         padStart = Math.round(padStart).toFloat(), padEnd = Math.round(padEnd).toFloat())
+    val decorH = if (s.chapterDecor == io.github.galis228.materialereader.data.ChapterDecor.NONE) 0f else s.fontSize * 1.6f * dp
     return when (kind) {
         Block.Kind.HEADING -> BlockSpec(
             base.copy(fontSize = (s.fontSize * 1.3f).sp, lineHeight = (s.fontSize * 1.6f).sp, fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center, hyphens = Hyphens.None),
-            top = 36 * dp, bottom = 18 * dp, padStart = 0f, padEnd = 0f,
+            top = 36 * dp, bottom = 18 * dp + decorH, padStart = 0f, padEnd = 0f, decor = s.chapterDecor, decorH = decorH,
         )
-        Block.Kind.PARAGRAPH -> BlockSpec(base.copy(textIndent = TextIndent(firstLine = 1.5.em)), 0f, s.fontSize * 0.45f * dp, 0f, 0f)
+        Block.Kind.PARAGRAPH -> BlockSpec(base.copy(textIndent = TextIndent(firstLine = 1.5.em)), 0f, s.fontSize * 0.45f * dp, 0f, 0f, hang = s.hangPunct)
         Block.Kind.QUOTE -> BlockSpec(base.copy(fontStyle = FontStyle.Italic, textAlign = TextAlign.Start), 0f, s.fontSize * 0.35f * dp, 24 * dp, 0f)
         Block.Kind.EPIGRAPH -> BlockSpec(
             base.copy(fontStyle = FontStyle.Italic, fontSize = (s.fontSize * 0.88f).sp, color = muted, textAlign = TextAlign.End),
@@ -69,8 +78,21 @@ fun blockSpec(kind: Block.Kind, s: ReaderSettings, color: androidx.compose.ui.gr
     }.whole()
 }
 
-/** Style for a slice: continuation slices drop the first-line indent. */
-fun BlockSpec.forSlice(start: Int): TextStyle = if (start > 0) style.copy(textIndent = TextIndent.None) else style
+/**
+ * Style for a slice: continuation slices drop the first-line indent. With hanging punctuation a paragraph that opens
+ * with a quote gets a shorter indent, so the quote hangs to the left and the first letter lines up with the indent.
+ */
+fun BlockSpec.forSlice(start: Int, text: CharSequence = ""): TextStyle = when {
+    start > 0 -> style.copy(textIndent = TextIndent.None)
+    hang && text.isNotEmpty() && text[0] in HANGING -> style.copy(textIndent = TextIndent(firstLine = (1.5f - hangWidth(text[0])).em))
+    else -> style
+}
+
+/** Opening marks that may hang into the indent. */
+const val HANGING = "«„\"“‘'("
+
+/** About how wide an opening mark is, in em: a quote takes ~0.45em, a bracket a bit less. */
+fun hangWidth(c: Char): Float = when (c) { '«' -> 0.5f; '(' -> 0.33f; '\'', '‘' -> 0.25f; else -> 0.42f }
 
 /** Top padding is dropped for the first slice on a page. */
 fun BlockSpec.topOnPage(first: Boolean) = if (first) 0f else top
@@ -88,7 +110,7 @@ class Paginator(
     private fun measure(text: androidx.compose.ui.text.AnnotatedString, spec: BlockSpec, start: Int): TextLayoutResult {
         val w = (width - spec.padStart - spec.padEnd).toInt().coerceAtLeast(1)
         // fixed width, so centered and right-aligned blocks are laid out across the whole column
-        return measurer.measure(text, spec.forSlice(start), constraints = Constraints.fixedWidth(w), skipCache = true)
+        return measurer.measure(text, spec.forSlice(start, text), constraints = Constraints.fixedWidth(w), skipCache = true)
     }
 
     suspend fun paginate(book: ParsedBook, from: Int = 0, to: Int = book.blocks.size, onProgress: (Float) -> Unit = {}): List<Page> {
