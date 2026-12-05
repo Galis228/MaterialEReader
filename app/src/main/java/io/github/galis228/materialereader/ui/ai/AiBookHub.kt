@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
+import io.github.galis228.materialereader.ui.foldContains
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -472,7 +473,7 @@ private fun ToolTile(t: Tile, sub: String, modifier: Modifier, onClick: () -> Un
 @Composable
 private fun SearchResults(intel: Intel, q: String, onOpenTool: (String, String?) -> Unit, onOpenAt: (Int) -> Unit) {
     val groups = remember(intel, q) {
-        fun has(vararg s: String) = s.any { it.contains(q, true) }
+        fun has(vararg s: String) = s.any { foldContains(it, q) }
         listOf(
             Triple("Персонажи", "map", intel.people.values.filter { p -> has(p.name, p.about, *p.aliases.toTypedArray()) }.sortedByDescending { it.mentions }.take(6).map { it.name to it.about }),
             Triple("Справочник", "ref", intel.entries.values.filter { e -> has(e.name, e.def, *e.aliases.toTypedArray()) }.take(6).map { it.name to it.def }),

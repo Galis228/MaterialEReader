@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.galis228.materialereader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.19.0"
+        versionCode = 31
+        versionName = "0.20.0"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -63,6 +63,11 @@ android {
         jniLibs { useLegacyPackaging = false }
     }
     lint { checkReleaseBuilds = false }
+    // screens drawn in unit tests (Robolectric + Roborazzi): pictures land in app/build/outputs/roborazzi
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.systemProperty("roborazzi.test.record", "true") }
+    }
 }
 
 kotlin {
@@ -78,6 +83,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // Material 3 color utilities (scheme from a seed color: the book cover) and the XML Material 3 window theme
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
@@ -101,4 +107,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

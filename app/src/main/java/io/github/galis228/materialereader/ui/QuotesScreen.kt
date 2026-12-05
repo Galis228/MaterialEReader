@@ -45,7 +45,7 @@ fun QuotesScreen(onBack: () -> Unit, onOpenAt: (String, Int, Int) -> Unit) {
     }
     var q by remember { mutableStateOf("") }
     var book by remember { mutableStateOf<String?>(null) }
-    val shown = quotes.orEmpty().filter { (book == null || it.bookId == book) && (q.isBlank() || it.text.contains(q, true) || it.note.contains(q, true) || it.title.contains(q, true)) }
+    val shown = quotes.orEmpty().filter { (book == null || it.bookId == book) && (q.isBlank() || foldContains(it.text, q) || foldContains(it.note, q) || foldContains(it.title, q)) }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Цитаты") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },
             actions = { IconButton(onClick = { share(ctx, markdown(shown), "Мои цитаты") }, enabled = shown.isNotEmpty()) { Icon(Icons.Rounded.Share, "Поделиться всеми (Markdown)") } })

@@ -98,6 +98,7 @@ fun PageSelectionLayer(
     }
     fun meaning() {
         job?.cancel(); busy = true; resultTitle = "Значение"; result = null
+        io.github.galis228.materialereader.data.Stats.get(ctx).bump("meaning")
         job = scope.launch {
             runCatching {
                 val ai = Ai.get(ctx)

@@ -450,6 +450,16 @@ class Library private constructor(private val ctx: Context) {
         }
     }
 
+    /** Brings back a shelf removed a moment ago: its place in the list and its books. */
+    suspend fun restoreShelf(name: String, index: Int, ids: Collection<String>) {
+        if (name in _shelves.value) return
+        _shelves.value = _shelves.value.toMutableList().apply { add(index.coerceIn(0, size), name) }; saveShelves()
+        mutex.withLock {
+            _books.update { list -> list.map { b -> if (b.id in ids && name !in b.shelves) b.copy(shelves = b.shelves + name) else b } }
+            withContext(Dispatchers.IO) { save() }
+        }
+    }
+
     suspend fun deleteShelf(name: String) {
         _shelves.value = _shelves.value - name; saveShelves()
         mutex.withLock {
@@ -592,6 +602,61 @@ class Library private constructor(private val ctx: Context) {
             rest.forEach { delete(it.id); removed++ }
         }
         return removed
+    }
+
+    // ---------- removing with «Отменить» ----------
+
+    /** Books just removed: their files stay until the undo time is over (or until the next start, if the app is closed first). */
+    private val trash = java.util.concurrent.ConcurrentHashMap<String, BookEntry>()
+    private val trashPrefs = ctx.getSharedPreferences("trash", 0)
+
+    init {
+        // books removed just before the app was closed: their files go now
+        val left = trashPrefs.all.mapValues { it.value as? String ?: "" }
+        if (left.isNotEmpty()) {
+            trashPrefs.edit().clear().apply()
+            scope.launch { left.forEach { (id, file) -> if (_books.value.none { it.id == id }) purge(id, file) } }
+        }
+    }
+
+    private fun purge(id: String, fileName: String) {
+        runCatching {
+            if (fileName.isNotEmpty()) { File(dir, fileName).delete(); File(dir, ".$fileName.pages").deleteRecursively() }
+            coverFile(id).delete()
+            io.github.galis228.materialereader.ai.AiHistory.get(ctx).removeBook(id)
+        }
+    }
+
+    /** Takes books out of the library at once; their files are removed only after [keepMs], so [restore] can bring them back. */
+    suspend fun remove(ids: Collection<String>, keepMs: Long = 10_000L): List<BookEntry> {
+        val gone = mutex.withLock {
+            val list = _books.value.filter { it.id in ids }
+            if (list.isEmpty()) return emptyList()
+            list.forEach { trash[it.id] = it; trashPrefs.edit().putString(it.id, it.fileName).apply() }
+            _books.update { l -> l.filterNot { it.id in ids } }
+            withContext(Dispatchers.IO) { save() }
+            if (cached?.first in ids) cached = null
+            list
+        }
+        scope.launch {
+            kotlinx.coroutines.delay(keepMs)
+            gone.forEach { e ->
+                if (trash.remove(e.id) != null) {
+                    mutex.withLock { if (_books.value.none { it.id == e.id }) { purge(e.id, e.fileName); e.sourceUri?.let { ignored = ignored + it } } }
+                    trashPrefs.edit().remove(e.id).apply()
+                }
+            }
+        }
+        return gone
+    }
+
+    /** Puts books removed a moment ago back, with their progress, quotes and shelves. */
+    suspend fun restore(entries: List<BookEntry>) = mutex.withLock {
+        val back = entries.filter { trash.remove(it.id) != null }
+        if (back.isEmpty()) return@withLock
+        back.forEach { trashPrefs.edit().remove(it.id).apply() }
+        _books.update { l -> l + back.filter { b -> l.none { it.id == b.id } } }
+        withContext(Dispatchers.IO) { save() }
     }
 
     suspend fun delete(id: String) = mutex.withLock {

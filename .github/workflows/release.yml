@@ -29,6 +29,14 @@ jobs:
             echo "v$VERSION already released, nothing to do"; echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Release notes match the version
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          # CHANGELOG-latest.md becomes the release text: stop if it still describes another version
+          if ! head -n 3 CHANGELOG-latest.md | grep -qF "$VERSION"; then
+            echo "::error::CHANGELOG-latest.md is not about $VERSION — update it before releasing"; exit 1
+          fi
+
       - uses: actions/setup-java@v4
         if: steps.check.outputs.skip != 'true'
         with:

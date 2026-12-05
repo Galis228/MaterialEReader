@@ -144,6 +144,7 @@ fun SelectionSheet(
     }
     fun explain() {
         job?.cancel(); error = null; meaning = ""
+        io.github.galis228.materialereader.data.Stats.get(ctx).bump("meaning")
         job = scope.launch {
             runCatching {
                 // a dictionary works offline: the model on the phone answers first, the cloud only if there is none

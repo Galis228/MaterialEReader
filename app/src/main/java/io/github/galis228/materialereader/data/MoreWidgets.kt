@@ -31,8 +31,17 @@ class StreakWidget : AppWidgetProvider() {
             val v = RemoteViews(ctx.packageName, R.layout.widget_stat)
             v.setTextViewText(R.id.stat_value, "🔥 $n")
             v.setTextViewText(R.id.stat_label, "дней подряд")
-            v.setTextViewText(R.id.stat_sub, if (today > 0) "сегодня $today мин" else "сегодня ещё не читал")
-            v.setViewVisibility(R.id.stat_progress, View.GONE)
+            val goal = st.dayGoal
+            v.setTextViewText(R.id.stat_sub, when {
+                goal > 0 && today >= goal -> "сегодня $today мин · цель ✓"
+                goal > 0 -> "сегодня $today из $goal мин"
+                today > 0 -> "сегодня $today мин"
+                else -> "сегодня ещё не читал"
+            })
+            if (goal > 0) {
+                v.setViewVisibility(R.id.stat_progress, View.VISIBLE)
+                v.setProgressBar(R.id.stat_progress, 1000, (today * 1000 / goal).coerceAtMost(1000), false)
+            } else v.setViewVisibility(R.id.stat_progress, View.GONE)
             v.setOnClickPendingIntent(R.id.stat_root, openApp(ctx))
             mgr.updateAppWidget(ids, v)
         }

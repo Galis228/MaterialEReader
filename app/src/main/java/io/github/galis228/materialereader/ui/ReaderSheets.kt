@@ -210,6 +210,7 @@ fun TextSettingsSheet(s: ReaderSettings, onChange: (ReaderSettings) -> Unit, per
                     SwitchRow("Вибрация при перелистывании", s.turnHaptic) { onChange(s.copy(turnHaptic = it)) }
                     SwitchRow("Шелест страницы", s.turnSound) { onChange(s.copy(turnSound = it)) }
                     SwitchRow("Ночная тема по расписанию", s.autoNight) { onChange(s.copy(autoNight = it)) }
+                    SwitchRow("Ночная тема, когда вокруг темно (датчик света)", s.nightByLight) { onChange(s.copy(nightByLight = it)) }
                     if (s.autoNight) Column {
                         Text("С %02d:00 до %02d:00".format(s.nightFrom, s.nightTo), style = MaterialTheme.typography.labelLarge)
                         androidx.compose.material3.RangeSlider(value = s.nightTo.toFloat()..(s.nightFrom.toFloat()).coerceAtLeast(s.nightTo.toFloat()), onValueChange = { r ->
@@ -262,10 +263,19 @@ fun TocSheet(
     highlights: List<io.github.galis228.materialereader.data.Highlight> = emptyList(),
     onPickHighlight: (io.github.galis228.materialereader.data.Highlight) -> Unit = {},
     noSpoilers: Boolean = false,
+    chapterTimes: Map<Int, Long> = emptyMap(),
+    wordsBefore: IntArray? = null,
     onDismiss: () -> Unit,
 ) {
     XSheet(onDismissRequest = onDismiss) {
         var tab by remember { mutableIntStateOf(0) }
+        fun wordsIn(i: Int): Int {
+            val w = wordsBefore ?: return 0
+            val from = book.chapters.getOrNull(i)?.startBlock ?: return 0
+            val to = book.chapters.getOrNull(i + 1)?.startBlock ?: book.blocks.size
+            return w[to.coerceIn(0, w.size - 1)] - w[from.coerceIn(0, w.size - 1)]
+        }
+        val slow = remember(chapterTimes) { io.github.galis228.materialereader.data.ChapterTime.slowest(chapterTimes, ::wordsIn) }
         PrimaryTabRow(selectedTabIndex = tab) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Главы") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Закладки · ${bookmarks.size}") })
@@ -276,6 +286,11 @@ fun TocSheet(
         } else if (tab == 0) {
             val state = rememberLazyListState((current - 3).coerceAtLeast(0))
             LazyColumn(state = state, modifier = Modifier.navigationBarsPadding()) {
+                if (slow != null && slow.first <= current) item {
+                    Text("Медленнее всего читалась «${book.chapters.getOrNull(slow.first)?.title.orEmpty()}» — ${slow.second} мин на 1000 слов",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                }
                 itemsIndexed(if (noSpoilers) book.chapters.take(current + 1) else book.chapters) { i, ch ->
                     val selected = i == current
                     Row(
@@ -287,6 +302,8 @@ fun TocSheet(
                         Text(ch.title, Modifier.weight(1f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val pct = if (book.blocks.size > 1) ch.startBlock * 100 / (book.blocks.size - 1) else 0
+                        val mins = ((chapterTimes[i] ?: 0L) / 60_000).toInt()
+                        if (mins > 0) Text("⏱ $mins мин  ", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                         if (!noSpoilers) Text("$pct%", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                     }
                 }

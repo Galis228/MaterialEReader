@@ -122,6 +122,8 @@ data class ReaderSettings(
     val chapterDecor: ChapterDecor = ChapterDecor.NONE,
     /** Hanging punctuation: quotes and dashes at the start of a line stand in the margin. */
     val hangPunct: Boolean = false,
+    /** The night theme comes on by itself in a dark room (light sensor). */
+    val nightByLight: Boolean = false,
 )
 
 enum class LibraryLayout(val label: String) { TABS("Вкладки-полки"), ROWS("Полки рядами") }
@@ -195,6 +197,7 @@ class SettingsRepo(private val ctx: Context) {
         val edgeSwipe = booleanPreferencesKey("edge_swipe")
         val decor = stringPreferencesKey("chapter_decor")
         val hang = booleanPreferencesKey("hang_punct")
+        val nightLight = booleanPreferencesKey("night_by_light")
     }
 
     val settings: Flow<ReaderSettings> = ctx.store.data.map { p -> p.toSettings() }
@@ -250,7 +253,7 @@ class SettingsRepo(private val ctx: Context) {
             letterSpacing = this[K.letterSp] ?: d.letterSpacing, focusPara = this[K.focusPara] ?: d.focusPara,
             resumeMark = this[K.resumeMark] ?: d.resumeMark, edgeSwipe = this[K.edgeSwipe] ?: d.edgeSwipe,
             chapterDecor = this[K.decor]?.let { runCatching { ChapterDecor.valueOf(it) }.getOrNull() } ?: d.chapterDecor,
-            hangPunct = this[K.hang] ?: d.hangPunct,
+            hangPunct = this[K.hang] ?: d.hangPunct, nightByLight = this[K.nightLight] ?: d.nightByLight,
         )
     }
 
@@ -291,7 +294,7 @@ class SettingsRepo(private val ctx: Context) {
             it[K.appColor] = s.appColor.name; it[K.darkMode] = s.darkMode.name; it[K.amoled] = s.amoled
             it[K.aiLevel] = s.aiLevel; it[K.libLayout] = s.libraryLayout.name
             it[K.letterSp] = s.letterSpacing; it[K.focusPara] = s.focusPara; it[K.resumeMark] = s.resumeMark; it[K.edgeSwipe] = s.edgeSwipe
-            it[K.decor] = s.chapterDecor.name; it[K.hang] = s.hangPunct
+            it[K.decor] = s.chapterDecor.name; it[K.hang] = s.hangPunct; it[K.nightLight] = s.nightByLight
     }
 }
 

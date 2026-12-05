@@ -152,7 +152,7 @@ fun ShelfManagerSheet(onDismiss: () -> Unit) {
             onDismissRequest = { toDelete = null },
             title = { Text("Удалить полку «$sh»?") },
             text = { Text("Книги останутся в библиотеке, уберётся только полка.") },
-            confirmButton = { TextButton(onClick = { scope.launch { library.deleteShelf(sh) }; toDelete = null }) { Text("Удалить") } },
+            confirmButton = { TextButton(onClick = { scope.launch { deleteShelfWithUndo(library, sh) }; toDelete = null }) { Text("Удалить") } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Отмена") } },
         )
     }
@@ -228,7 +228,7 @@ fun ShelfMenuButton(shelf: String, onDeleted: () -> Unit = {}, onRenamed: (Strin
         onDismissRequest = { deleting = false },
         title = { Text("Удалить полку «$shelf»?") },
         text = { Text("Книги останутся в библиотеке, уберётся только полка.") },
-        confirmButton = { TextButton(onClick = { deleting = false; scope.launch { library.deleteShelf(shelf); onDeleted() } }) { Text("Удалить") } },
+        confirmButton = { TextButton(onClick = { deleting = false; scope.launch { deleteShelfWithUndo(library, shelf); onDeleted() } }) { Text("Удалить") } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("Отмена") } },
     )
 }

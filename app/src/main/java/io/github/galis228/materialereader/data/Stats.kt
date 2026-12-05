@@ -30,6 +30,28 @@ class Stats private constructor(ctx: Context) {
         get() = prefs.getInt("goal", 12)
         set(v) { prefs.edit().putInt("goal", v.coerceIn(1, 500)).apply(); _rev.value++ }
 
+    /** Minutes a day to read; 0 = no daily goal. */
+    var dayGoal: Int
+        get() = prefs.getInt("day_goal", 20)
+        set(v) { prefs.edit().putInt("day_goal", v.coerceIn(0, 600)).apply(); _rev.value++ }
+
+    /** Days the daily goal was met. */
+    @Synchronized fun goalDays(): Int = if (dayGoal <= 0) 0 else days.count { it.value[0] >= dayGoal * 60_000L }
+
+    /** Days in a row the daily goal was met, counting today only once it is. */
+    @Synchronized fun goalStreak(): Int {
+        if (dayGoal <= 0) return 0
+        val need = dayGoal * 60_000L
+        var d = LocalDate.now()
+        if ((days[d.toString()]?.get(0) ?: 0L) < need) d = d.minusDays(1)
+        var n = 0
+        while ((days[d.toString()]?.get(0) ?: 0L) >= need) { n++; d = d.minusDays(1) }
+        return n
+    }
+
+    /** Months that had at least one day of reading. */
+    @Synchronized fun readingMonths(): Int = days.filter { it.value[0] >= 60_000L }.keys.map { it.take(7) }.toSet().size
+
     // ---- event counters for achievements ----
     fun count(key: String): Long = prefs.getLong("c_$key", 0L)
     fun bump(key: String, n: Long = 1) { prefs.edit().putLong("c_$key", count(key) + n).apply() }

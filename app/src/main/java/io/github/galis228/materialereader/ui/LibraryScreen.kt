@@ -479,13 +479,13 @@ fun LibraryScreen(onOpen: (String) -> Unit, onCatalog: () -> Unit, onSettings: (
         ) { menuFor = null }
     }
 
-    if (toDelete.isNotEmpty()) AlertDialog(
-        onDismissRequest = { toDelete = emptyList() },
-        title = { Text(if (toDelete.size == 1) "Удалить книгу?" else "Удалить ${booksWord(toDelete.size)}?") },
-        text = { Text(if (toDelete.size == 1) "«${toDelete[0].title}» будет удалена из библиотеки вместе с прогрессом." else "Книги будут удалены из библиотеки вместе с прогрессом.") },
-        confirmButton = { TextButton(onClick = { val ids = toDelete.map { it.id }; scope.launch { ids.forEach { library.delete(it) } }; toDelete = emptyList(); selected = emptySet() }) { Text("Удалить") } },
-        dismissButton = { TextButton(onClick = { toDelete = emptyList() }) { Text("Отмена") } },
-    )
+    // removed at once; the bar at the bottom brings the books back for a few seconds
+    LaunchedEffect(toDelete) {
+        if (toDelete.isEmpty()) return@LaunchedEffect
+        val ids = toDelete.map { it.id }
+        toDelete = emptyList(); selected = emptySet()
+        removeBooksWithUndo(library, ids)
+    }
 }
 
 private fun pickTitle(p: Pick) = when (p) { is Pick.F -> p.f.label; is Pick.S -> p.name; Pick.Hidden -> "Скрытые" }

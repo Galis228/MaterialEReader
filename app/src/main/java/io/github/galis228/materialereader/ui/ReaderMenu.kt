@@ -140,6 +140,7 @@ fun ReaderPaneContent(p: RPane, s: ReaderSettings, onChange: (ReaderSettings) ->
                 LabeledSlider("Тёплый фильтр", s.warmth, 0f..1f, { if (it < 0.01f) "выкл" else "${(it * 100).roundToInt()}%" }) { onChange(s.copy(warmth = it)) }
                 SwitchRow("Не гасить экран", s.keepScreenOn) { onChange(s.copy(keepScreenOn = it)) }
                 SwitchRow("Ночная тема по расписанию", s.autoNight) { onChange(s.copy(autoNight = it)) }
+                    SwitchRow("Ночная тема, когда вокруг темно (датчик света)", s.nightByLight) { onChange(s.copy(nightByLight = it)) }
                 if (s.autoNight) Column {
                     Text("С %02d:00 до %02d:00".format(s.nightFrom, s.nightTo), style = MaterialTheme.typography.labelLarge)
                     RangeSlider(value = s.nightTo.toFloat()..(s.nightFrom.toFloat()).coerceAtLeast(s.nightTo.toFloat()), onValueChange = { r ->

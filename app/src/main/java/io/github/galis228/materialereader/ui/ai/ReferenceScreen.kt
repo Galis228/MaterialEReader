@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
+import io.github.galis228.materialereader.ui.foldContains
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -65,7 +66,7 @@ fun ReferenceScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt
             }
         }
         val list = intel.entries.values.filter { section == null || it.section == section }
-            .filter { e -> q.isBlank() || (listOf(e.name, e.def) + e.aliases).any { it.contains(q, true) } }
+            .filter { e -> q.isBlank() || (listOf(e.name, e.def) + e.aliases).any { foldContains(it, q) } }
             .let { l -> when (sort) { 1 -> l.sortedByDescending { it.mentions }; 2 -> l.sortedBy { it.first }; else -> l.sortedBy { it.name.lowercase() } } }
         if (look > 0) Box(Modifier.weight(1f)) { ReferenceLookBody(look, intel, list, focus, { open = it }, onOpenAt, onOpenTool) }
         else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -74,7 +75,7 @@ fun ReferenceScreen(bookId: String, focus: String?, onBack: () -> Unit, onOpenAt
                 val l = e.name.take(1).uppercase()
                 if (sort == 0 && l != letter) { letter = l; item(key = "L$l") { Text(l, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) } }
                 item(key = e.name) {
-                    val alias = if (q.isNotBlank() && !e.name.contains(q, true)) e.aliases.firstOrNull { it.contains(q, true) } else null
+                    val alias = if (q.isNotBlank() && !foldContains(e.name, q)) e.aliases.firstOrNull { foldContains(it, q) } else null
                     ListItem(
                         headlineContent = { Text(e.name, fontWeight = FontWeight.SemiBold) },
                         supportingContent = { Column { alias?.let { Text("«$it» → ${e.name}", style = MaterialTheme.typography.labelSmall) }; Text(e.def, maxLines = 2, overflow = TextOverflow.Ellipsis) } },

@@ -1,5 +1,7 @@
 package io.github.galis228.materialereader.ai
 
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import android.content.Context
 import android.content.Intent
@@ -392,6 +394,15 @@ class Ai private constructor(private val ctx: Context) {
         streamWith(effectiveModel(task), task, system, user, temperature, maxOut)
 
     /** Runs on exactly [m] (already resolved), e.g. a model chosen for one book. */
+    /** A cloud request within the month's limit; what it costs is counted when it ends. */
+    private fun cloud(cfg: ApiConfig, system: String, user: String, temperature: Float, maxOut: Int): Flow<String> {
+        Spend.check(ctx)
+        var out = 0
+        return ApiEngine.stream(cfg, system, user, temperature, maxOf(maxOut, 1000))
+            .onEach { out = it.length }
+            .onCompletion { Spend.add(ctx, Spend.cost(cfg.model, system.length + user.length, out)) }
+    }
+
     suspend fun streamWith(m: ModelRef, task: AiTask, system: String, user: String, temperature: Float = 0.3f, maxOut: Int = 700): Flow<String> {
         return when {
             m.isAuto -> stream(system, user, temperature, maxOut)
@@ -400,7 +411,7 @@ class Ai private constructor(private val ctx: Context) {
             else -> {
                 val cfg = settings.api.copy(model = m.id.substringAfter(':'))
                 if (!cfg.ready) throw AiException("API не настроен: укажи ключ в «Настройки → ИИ».")
-                ApiEngine.stream(cfg, system, user, temperature, maxOf(maxOut, 1000))
+                cloud(cfg, system, user, temperature, maxOut)
             }
         }
     }
@@ -455,7 +466,7 @@ class Ai private constructor(private val ctx: Context) {
         Route.API -> {
             val cfg = settings.api
             if (!cfg.ready) throw AiException("API не настроен: укажи ключ и модель в «Настройки → ИИ».")
-            ApiEngine.stream(cfg, system, user, temperature, maxOf(maxOut, 1000))
+            cloud(cfg, system, user, temperature, maxOut)
         }
         Route.FILE -> {
             if (settings.model.isBlank()) throw AiException(

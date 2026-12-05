@@ -5,6 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -77,6 +82,37 @@ fun StatsScreen(onBack: () -> Unit) {
                 Tile("${(today.millis / 60_000).toInt()} мин", "сегодня", Modifier.weight(1f))
                 Tile("${stats.streak()}", "дней подряд", Modifier.weight(1f))
                 Tile("${stats.bestStreak()}", "лучшая серия", Modifier.weight(1f))
+            }
+
+            Section("Цель на день") {
+                val dayGoal = remember(rev) { stats.dayGoal }
+                val todayMin = (today.millis / 60_000).toInt()
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val ring = cs.primary; val track = cs.surfaceContainerHighest
+                    val k = if (dayGoal <= 0) 0f else (todayMin.toFloat() / dayGoal).coerceIn(0f, 1f)
+                    Box(Modifier.size(84.dp).semantics(mergeDescendants = true) {
+                        contentDescription = if (dayGoal <= 0) "Сегодня $todayMin минут" else "Сегодня $todayMin из $dayGoal минут"
+                    }, contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val st = androidx.compose.ui.graphics.drawscope.Stroke(10.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            val inset = 5.dp.toPx()
+                            val sz = Size(size.width - inset * 2, size.height - inset * 2)
+                            drawArc(track, 0f, 360f, false, Offset(inset, inset), sz, style = st)
+                            if (k > 0f) drawArc(ring, -90f, 360f * k, false, Offset(inset, inset), sz, style = st)
+                        }
+                        Text(if (k >= 1f) "✓" else "$todayMin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(if (dayGoal <= 0) "Без цели" else "$todayMin из $dayGoal мин", style = MaterialTheme.typography.titleMedium)
+                        Text(when {
+                            dayGoal <= 0 -> "Поставь цель — кольцо будет заполняться за день"
+                            k >= 1f -> "Цель на сегодня выполнена · дней подряд: ${stats.goalStreak()}"
+                            else -> "Осталось ${dayGoal - todayMin} мин · дней подряд: ${stats.goalStreak()}"
+                        }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                    FilledTonalIconButton(onClick = { stats.dayGoal = (dayGoal - 5).coerceAtLeast(0) }) { Icon(Icons.Rounded.Remove, "Меньше") }
+                    FilledTonalIconButton(onClick = { stats.dayGoal = dayGoal + 5 }) { Icon(Icons.Rounded.Add, "Больше") }
+                }
             }
 
             Section("Неделя") {
@@ -147,13 +183,20 @@ fun StatsScreen(onBack: () -> Unit) {
             }
             Section("Достижения") {
                 val list = remember(rev, books) { io.github.galis228.materialereader.data.Achievements.all(ctx) }
-                Text("Получено ${list.count { it.done }} из ${list.size}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                list.sortedByDescending { it.done }.chunked(2).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { a -> Badge(a, Modifier.weight(1f)) }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
-                    }
+                Text("Уровней: ${list.sumOf { it.level }} из ${list.sumOf { it.tiers.size }} · открыто ${list.count { it.done }} из ${list.size}",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                var open by remember { mutableStateOf<io.github.galis228.materialereader.data.Achievement?>(null) }
+                list.groupBy { it.group }.forEach { (group, items) ->
+                    if (group.isNotEmpty()) Text(group, style = MaterialTheme.typography.titleSmall, color = cs.primary)
+                    items.sortedWith(compareByDescending<io.github.galis228.materialereader.data.Achievement> { it.level }.thenByDescending { it.fraction })
+                        .chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEach { a -> Badge(a, Modifier.weight(1f)) { open = a } }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                 }
+                open?.let { a -> AchievementLadder(a) { open = null } }
             }
             Section("История чтения") { ReadingHistory(books) }
             Spacer(Modifier.height(24.dp))
@@ -189,18 +232,20 @@ private fun ReadingHistory(books: List<io.github.galis228.materialereader.data.B
 }
 
 @Composable
-private fun Badge(a: io.github.galis228.materialereader.data.Achievement, modifier: Modifier) {
+private fun Badge(a: io.github.galis228.materialereader.data.Achievement, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Card(modifier, shape = RoundedCornerShape(18.dp),
+    Card(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = if (a.done) cs.tertiaryContainer else cs.surfaceContainerHighest)) {
         Column(Modifier.padding(12.dp)) {
             Text(a.icon, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.then(if (a.done) Modifier else Modifier.alpha(0.35f)))
             Text(a.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            if (a.tierName.isNotEmpty()) Text("${listOf("🥉", "🥈", "🥇").getOrElse(a.level - 1) { "🥇" }} ${a.tierName}", style = MaterialTheme.typography.labelMedium, color = cs.onTertiaryContainer)
-            Text(a.hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text(if (a.done) "${a.medal} ${a.tierName} · ${a.level} из ${a.tiers.size}" else "Уровень 0 из ${a.tiers.size}",
+                style = MaterialTheme.typography.labelMedium, color = if (a.done) cs.onTertiaryContainer else cs.onSurfaceVariant)
+            Text(if (a.maxed) "Все уровни пройдены" else "Дальше: " + a.hint.replaceFirstChar { it.lowercase() }, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             if (!a.maxed) {
                 LinearProgressIndicator(progress = { a.fraction }, Modifier.fillMaxWidth().padding(top = 6.dp))
-                Text("${a.have} / ${a.need}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text("${io.github.galis228.materialereader.data.Achievement.fmt(a.have)} / ${io.github.galis228.materialereader.data.Achievement.fmt(a.need)}",
+                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
         }
     }
@@ -224,4 +269,34 @@ private fun Tile(value: String, label: String, modifier: Modifier) {
             Text(label, style = MaterialTheme.typography.labelSmall)
         }
     }
+}
+
+/** Every level of one badge: reached ones ticked, the next with its progress. */
+@Composable
+private fun AchievementLadder(a: io.github.galis228.materialereader.data.Achievement, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+        icon = { Text(a.icon, style = MaterialTheme.typography.headlineMedium) },
+        title = { Text(a.title) },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Сейчас: ${io.github.galis228.materialereader.data.Achievement.fmt(a.have)}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                a.tiers.forEachIndexed { i, need ->
+                    val reached = a.have >= need
+                    val lvl = i + 1
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (reached) io.github.galis228.materialereader.data.Achievement.MEDALS.getOrElse(i) { "🌟" } else "○", Modifier.padding(end = 8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("$lvl. ${io.github.galis228.materialereader.data.Achievement.tierName(lvl)}", style = MaterialTheme.typography.labelLarge,
+                                color = if (reached) cs.onSurface else cs.onSurfaceVariant)
+                            Text(a.hintTpl.replace("%n", io.github.galis228.materialereader.data.Achievement.fmt(need)), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        if (reached) Icon(Icons.Rounded.Done, null, tint = cs.primary)
+                    }
+                }
+            }
+        },
+    )
 }

@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     library.dropJournal(this@MainActivity)
                     if (library.folders.isNotEmpty()) library.scan()
+                    io.github.galis228.materialereader.data.AutoBackup.runIfDue(this@MainActivity)
                     update = Updater.autoCheck(this@MainActivity)
                 }
                 LaunchedEffect(openBook) {
@@ -198,6 +199,7 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 update?.let { UpdateDialog(it) { update = null } }
+                io.github.galis228.materialereader.ui.UndoHost()
                 var crash by remember { mutableStateOf(io.github.galis228.materialereader.data.CrashLog.pending(this@MainActivity)) }
                 crash?.let { report ->
                     androidx.compose.material3.AlertDialog(

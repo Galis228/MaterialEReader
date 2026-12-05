@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
+import io.github.galis228.materialereader.ui.foldContains
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.provider.MediaStore
@@ -128,7 +129,7 @@ private fun PersonSearch(intel: Intel, t: Int, onPick: (String) -> Unit) {
         IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Search, "Найти героя") }
         DropdownMenu(open, { open = false; q = "" }) {
             OutlinedTextField(q, { q = it }, Modifier.padding(12.dp, 4.dp).width(260.dp), singleLine = true, placeholder = { Text("Имя или прозвище") }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
-            val found = intel.people.values.filter { alive(it, t) && q.isNotBlank() && (it.name.contains(q.trim(), true) || it.aliases.any { a -> a.contains(q.trim(), true) }) }
+            val found = intel.people.values.filter { alive(it, t) && q.isNotBlank() && (foldContains(it.name, q.trim()) || it.aliases.any { a -> foldContains(a, q.trim()) }) }
                 .sortedByDescending { it.mentions }.take(8)
             found.forEach { p -> DropdownMenuItem(text = { Column { Text(p.name); if (p.about.isNotBlank()) Text(p.about, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
                 leadingIcon = { Avatar(p.name, groupColor(p.group), 24) }, onClick = { open = false; q = ""; onPick(p.name) }) }
@@ -551,7 +552,7 @@ private fun PeopleList(bookId: String, intel: Intel, t: Int, onPick: (String) ->
             "all" -> !it.minor; "main" -> !it.minor && (it.mentions >= maxM / 6 || people.size < 12); "new" -> it.first == t && !it.minor
             "minor" -> it.minor && !it.cameo; "cameo" -> it.cameo; else -> it.group == filter && !it.minor
         }
-    }.filter { p -> q.isBlank() || (listOf(p.name, p.about) + p.aliases).any { it.contains(q, true) } }.sortedByDescending { it.mentions }
+    }.filter { p -> q.isBlank() || (listOf(p.name, p.about) + p.aliases).any { foldContains(it, q) } }.sortedByDescending { it.mentions }
     OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Имя или прозвище") }, singleLine = true,
         leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(28.dp))
     LazyRow(contentPadding = PaddingValues(16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -571,7 +572,7 @@ private fun PeopleList(bookId: String, intel: Intel, t: Int, onPick: (String) ->
                         if (p.group.isNotBlank()) Text(p.group, color = groupColor(p.group), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (p.name == intel.narrator && intel.pov == "first") Text("рассказчик · «я»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                         if (p.vol.isNotBlank()) Text("знаком по «${p.vol}»", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val alias = if (q.isNotBlank() && !p.name.contains(q, true)) p.aliases.firstOrNull { it.contains(q, true) } else null
+                        val alias = if (q.isNotBlank() && !foldContains(p.name, q)) p.aliases.firstOrNull { foldContains(it, q) } else null
                         alias?.let { Text("«$it» — это он(а)", style = MaterialTheme.typography.labelSmall) }
                         if (p.about.isNotBlank()) Text(p.about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                         if (p.note.isNotBlank()) Text("✎ " + p.note, style = MaterialTheme.typography.bodySmall)

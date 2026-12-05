@@ -172,7 +172,8 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onAppSettings: () -> Unit = {},
     val s = io.github.galis228.materialereader.data.BookPrefs.apply(common, bookPrefs)
     // Night theme by the clock: re-checked every minute while reading
     val nightNow by produceState(isNightHour(s.nightFrom, s.nightTo), s.nightFrom, s.nightTo) { while (true) { value = isNightHour(s.nightFrom, s.nightTo); kotlinx.coroutines.delay(60_000) } }
-    val shown = if (s.autoNight && nightNow) s.copy(theme = io.github.galis228.materialereader.data.ReaderTheme.NIGHT, textColor = 0L, bgColor = 0L) else s
+    val darkRoom = rememberDarkRoom(s.nightByLight)
+    val shown = if ((s.autoNight && nightNow) || (s.nightByLight && darkRoom)) s.copy(theme = io.github.galis228.materialereader.data.ReaderTheme.NIGHT, textColor = 0L, bgColor = 0L) else s
     val colors = pageColors(shown, MaterialTheme.colorScheme)
     val onSettings: (ReaderSettings) -> Unit = { new ->
         if (bookPrefs.isBlank()) { val base = s; settingsScope.launch { repo.update(new, base) } }
@@ -232,6 +233,35 @@ class ReaderController {
     var pagesToChapter by mutableStateOf<Int?>(null)
     /** Auto-scroll running (scroll mode). */
     var autoScroll by mutableStateOf(false)
+}
+
+/**
+ * True while the room is dark, by the light sensor. It waits a few seconds before switching either way and needs clearly
+ * more light to switch back, so a hand over the sensor or a passing lamp doesn't flip the theme.
+ */
+@Composable
+private fun rememberDarkRoom(enabled: Boolean): Boolean {
+    val ctx = LocalContext.current
+    var dark by remember { mutableStateOf(false) }
+    DisposableEffect(enabled) {
+        val sm = ctx.getSystemService(android.hardware.SensorManager::class.java)
+        val sensor = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)
+        if (!enabled || sm == null || sensor == null) { dark = false; return@DisposableEffect onDispose { } }
+        var since = 0L; var want = false
+        val l = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                val lux = e.values.firstOrNull() ?: return
+                val w = if (dark) lux < 25f else lux < 4f
+                val now = System.currentTimeMillis()
+                if (w != want) { want = w; since = now }
+                if (want != dark && now - since > 4_000) dark = want
+            }
+            override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+        }
+        sm.registerListener(l, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+        onDispose { sm.unregisterListener(l) }
+    }
+    return dark
 }
 
 private fun isNightHour(from: Int = 21, to: Int = 7): Boolean {
@@ -353,6 +383,7 @@ private fun BookReader(
         snapshotFlow { Triple(ctl.block, ctl.char, scrollOffset) }.debounce(400).collect { (b, c, off) ->
             val now = System.currentTimeMillis()
             library.updatePosition(id, b, off, c, (now - lastSave).coerceAtMost(5 * 60_000L))
+            io.github.galis228.materialereader.data.ChapterTime.add(ctx, id, book.chapters.indexOfLast { it.startBlock <= b }, (now - lastSave).coerceAtMost(5 * 60_000L))
             lastSave = now
         }
     }
@@ -650,7 +681,7 @@ private fun BookReader(
         onPinch = { r -> pinchSize = (settings.fontSize * r).coerceIn(12f, 40f) },
         onPinchEnd = { r -> pinchSize = null; onSettings(settings.copy(fontSize = (settings.fontSize * r).roundToInt().toFloat().coerceIn(12f, 40f))) },
         onSwipe = { up -> act(if (up) settings.twoFingerUp else settings.twoFingerDown) },
-    ).edgeSwipe(settings.edgeSwipe && !settings.simpleMode && sheet == null && pageSel == null,
+    ).edgeSwipe(settings.edgeSwipe && !settings.simpleMode && sheet == null && pageSel == null && !touchExploration(ctx),
         onStart = { left ->
             if (left) edgeBright = settings.brightness.takeIf { it >= 0f } ?: systemBrightness(ctx)
             else edgeWarm = settings.warmth
@@ -669,7 +700,7 @@ private fun BookReader(
             LocalNoteColor provides footnoteColor(settings.noteColor, colors.isDark)) {
             when (settings.mode) {
                 ReadMode.SCROLL -> ScrollContent(book, settings, colors, ctl, startOffset, onTap, onLongPress) { scrollOffset = it }
-                ReadMode.PAGES -> PagedContent(book, settings, colors, ctl, onTap, onLongPress)
+                ReadMode.PAGES -> PagedContent(book, settings, colors, ctl, onTap, onLongPress, id)
             }
         }
         if (settings.focusPara && sheet == null) {
@@ -778,7 +809,7 @@ private fun BookReader(
                     pageSel = null
                 },
                 onRemoveHighlight = {
-                    scope.launch { hlMap[ps.block].orEmpty().filter { it.whole || (it.start < ps.end && ps.start < it.end) }.forEach { library.removeHighlight(id, it.createdAt) } }
+                    scope.launch { removeHighlightsWithUndo(library, id, hlMap[ps.block].orEmpty().filter { it.whole || (it.start < ps.end && ps.start < it.end) }) }
                     pageSel = null
                 },
                 onMore = { paragraph = ps.block; selection = ps.start until ps.end; pageSel = null; sheet = Sheet.SELECT },
@@ -924,6 +955,8 @@ private fun BookReader(
             highlights = highlights,
             onPickHighlight = { h -> sheet = null; uiVisible = false; go(h.block, 0) },
             noSpoilers = settings.noSpoilers,
+            chapterTimes = remember { io.github.galis228.materialereader.data.ChapterTime.of(ctx, id) },
+            wordsBefore = wordsBefore,
         ) { sheet = null }
         Sheet.SEARCH -> SearchSheet(book, searchQuery, onQuery = { searchQuery = it }, onPick = { h ->
             sheet = null; go(h.block, h.char)
@@ -932,7 +965,7 @@ private fun BookReader(
             blockText = book.blocks.getOrNull(paragraph)?.text.orEmpty(), blockIndex = paragraph,
             initial = selection ?: 0..0, bookTitle = book.title, highlights = hlMap[paragraph].orEmpty(),
             onPut = { h -> scope.launch { library.putHighlight(id, h) } },
-            onRemove = { c -> scope.launch { library.removeHighlight(id, c) } },
+            onRemove = { c -> scope.launch { removeHighlightsWithUndo(library, id, highlights.filter { it.createdAt == c }) } },
             onAskAi = { text -> aiPreset = text; aiAsk = null; sheet = Sheet.AI },
             bookId = id,
             onLookup = { w ->
@@ -1141,7 +1174,8 @@ private object PageCache {
 }
 
 @Composable
-private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl: ReaderController, onTap: (Offset) -> Unit, onLongPress: (Offset) -> Unit) {
+private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl: ReaderController, onTap: (Offset) -> Unit, onLongPress: (Offset) -> Unit, bookId: String = "") {
+    val appCtx = LocalContext.current.applicationContext
     val density = LocalDensity.current
     val fontResolver = LocalFontFamilyResolver.current
     val layoutDir = LocalLayoutDirection.current
@@ -1168,6 +1202,15 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
         val pages by produceState<List<Page>?>(PageCache.pages.takeIf { PageCache.key == book to key }, book, key) {
             if (PageCache.key == book to key) { value = PageCache.pages; return@produceState }
             value = null
+            // laid out before with the same book, page and font: read from disk instead of measuring the whole book again
+            val diskKey = if (bookId.isEmpty()) null else listOf(bookId, book.blocks.size, wPx, hPx, density.density, density.fontScale, s.fontSize, s.lineHeight,
+                s.font.name, if (s.font == io.github.galis228.materialereader.data.ReaderFont.CUSTOM) customFontFile(appCtx).lastModified() else 0,
+                s.justify, s.hyphenate, s.bionic, s.dropCap, s.letterSpacing, s.hangPunct, s.chapterDecor.name,
+                io.github.galis228.materialereader.BuildConfig.VERSION_CODE, android.os.Build.FINGERPRINT).joinToString("|")
+            if (diskKey != null) {
+                val saved = withContext(Dispatchers.IO) { PageStore.load(appCtx, diskKey) }
+                if (saved != null) { PageCache.key = book to key; PageCache.pages = saved; value = saved; return@produceState }
+            }
             val measurer = TextMeasurer(fontResolver, density, layoutDir, cacheSize = 0)
             val paginator = Paginator(measurer, specs, wPx, hPx, s.bionic, { BookImages.size(book, it) }, s.dropCap)
             // The current chapter first, so the text shows up (and settings changes preview) right away
@@ -1182,6 +1225,7 @@ private fun PagedContent(book: ParsedBook, s: ReaderSettings, c: PageColors, ctl
             }
             PageCache.key = book to key; PageCache.pages = result
             value = result
+            if (diskKey != null) withContext(Dispatchers.IO) { PageStore.save(appCtx, diskKey, result) }
         }
 
         val list = pages
@@ -1609,7 +1653,7 @@ private fun EndOfBookCard(id: String, onOpenBook: (String) -> Unit, onClose: () 
                 androidx.compose.material3.OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Название или автор") })
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp).padding(top = 8.dp)) {
                     // the same author first: the sequel is most likely theirs
-                    val list = books.filter { it.id != id && !it.isComic && !it.hidden && (q.isBlank() || it.title.contains(q, true) || it.author.contains(q, true)) }
+                    val list = books.filter { it.id != id && !it.isComic && !it.hidden && (q.isBlank() || foldContains(it.title, q) || foldContains(it.author, q)) }
                         .sortedWith(compareByDescending<io.github.galis228.materialereader.data.BookEntry> { it.author.isNotBlank() && it.author == me.author }.thenBy { it.title })
                     items(list.size) { i ->
                         val b = list[i]
@@ -1698,3 +1742,7 @@ private fun ResumeMark(r: androidx.compose.ui.geometry.Rect, c: PageColors) {
         }
     }
 }
+
+/** TalkBack and other screen readers turn touches into exploration: then gestures on the edges stay out of the way. */
+private fun touchExploration(ctx: android.content.Context): Boolean =
+    ctx.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true

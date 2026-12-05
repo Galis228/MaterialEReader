@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package io.github.galis228.materialereader.ui.ai
 
+import io.github.galis228.materialereader.ui.foldContains
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -198,7 +199,7 @@ fun PersonFixSheet(bookId: String, intel: Intel, name: String, onDismiss: () -> 
                 var q by remember { mutableStateOf("") }
                 OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text("Кто это на самом деле?") }, singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) })
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                    intel.people.values.filter { it.name != name && (q.isBlank() || it.name.contains(q, true) || it.aliases.any { a -> a.contains(q, true) }) }
+                    intel.people.values.filter { it.name != name && (q.isBlank() || foldContains(it.name, q) || it.aliases.any { a -> foldContains(a, q) }) }
                         .sortedByDescending { it.mentions }.take(30).forEach { o ->
                             ListItem(headlineContent = { Text(o.name) }, supportingContent = { Text(o.about, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { Avatar(o.name, groupColor(o.group), 32) },

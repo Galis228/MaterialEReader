@@ -234,7 +234,7 @@ private fun Sides(bookId: String, intel: Intel, t: Int, onCenter: (String) -> Un
                     Column(Modifier.padding(start = 8.dp)) {
                         Text(p.name.substringBefore(' '), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(w?.let { "для ${hero.name.substringBefore(' ')}: $it" } ?: p.group.ifBlank { "—" }, style = MaterialTheme.typography.labelSmall,
+                            Text(w ?: p.group.ifBlank { "—" }, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                             if (p.first == t && t > 0) Text(" · новый", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE8710A), maxLines = 1)
                         }
@@ -274,8 +274,8 @@ private fun Sides(bookId: String, intel: Intel, t: Int, onCenter: (String) -> Un
             Text("Врагов ${foes.size * 100 / total}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column_("За ${hero.name.substringBefore(' ')}", ALLY, allies, Modifier.weight(1f))
-            Column_("Против", FOE, foes, Modifier.weight(1f))
+            Column_("Союзники", ALLY, allies, Modifier.weight(1f))
+            Column_("Противники", FOE, foes, Modifier.weight(1f))
         }
         if (mid.isNotEmpty()) Column_("Сами по себе", MID, mid, Modifier.fillMaxWidth().padding(top = 8.dp))
         Text("Сторона считается по связям с главным героем на выбранный момент книги. Сдвинь момент — состав поменяется. Тап — досье, долгое нажатие — исправить.",

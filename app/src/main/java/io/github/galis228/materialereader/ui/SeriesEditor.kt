@@ -179,7 +179,7 @@ private fun AddBooksDialog(books: List<BookEntry>, onDismiss: () -> Unit, onAdd:
         Column {
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Название или автор") }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
             LazyColumn(Modifier.heightIn(max = 360.dp).padding(top = 8.dp)) {
-                items(books.filter { q.isBlank() || it.title.contains(q, true) || it.author.contains(q, true) }, key = { it.id }) { b ->
+                items(books.filter { q.isBlank() || foldContains(it.title, q) || foldContains(it.author, q) }, key = { it.id }) { b ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { if (b.id in picked) picked.remove(b.id) else picked.add(b.id) }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(b.id in picked, null)

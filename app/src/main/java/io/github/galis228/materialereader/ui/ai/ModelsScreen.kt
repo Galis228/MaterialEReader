@@ -72,6 +72,27 @@ fun ModelsScreen(onBack: () -> Unit) {
                 }
             }
             item {
+                var limit by remember { mutableStateOf(io.github.galis228.materialereader.ai.Spend.limit(ctx)) }
+                val spent = remember { io.github.galis228.materialereader.ai.Spend.thisMonth(ctx) }
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Лимит в месяц", fontWeight = FontWeight.SemiBold)
+                        Text("В этом месяце облако стоило примерно ${money(spent)}" + if (limit > 0) " из ${money(limit)}" else "",
+                            style = MaterialTheme.typography.bodySmall)
+                        if (limit > 0) androidx.compose.material3.LinearProgressIndicator(progress = { (spent / limit).toFloat().coerceIn(0f, 1f) },
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.0, 1.0, 3.0, 5.0, 10.0, 20.0).forEach { v ->
+                                androidx.compose.material3.FilterChip(selected = limit == v, onClick = { limit = v; io.github.galis228.materialereader.ai.Spend.setLimit(ctx, v) },
+                                    label = { Text(if (v == 0.0) "Без лимита" else "$" + v.toInt()) })
+                            }
+                        }
+                        Text("При 80% придёт предупреждение, при 100% облачные запросы остановятся до следующего месяца. Модели на телефоне работают всегда.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            item {
                 Text("Наборы", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                     listOf("Как рекомендуем", "Подешевле", "Лучшее качество").forEachIndexed { i, l -> SuggestionChip(onClick = { preset(i) }, label = { Text(l) }) }

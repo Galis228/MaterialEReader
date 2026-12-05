@@ -1,0 +1,7 @@
+# Code compiled ahead of time on install, so the first starts, the library and page turns are fast from day one.
+# Compose and other AndroidX libraries bring their own profiles; these rules cover the app's own code.
+HSPLio/github/galis228/materialereader/MainActivity**->**(**)**
+HSPLio/github/galis228/materialereader/ui/**->**(**)**
+HSPLio/github/galis228/materialereader/data/**->**(**)**
+HSPLio/github/galis228/materialereader/parse/**->**(**)**
+Lio/github/galis228/materialereader/**;

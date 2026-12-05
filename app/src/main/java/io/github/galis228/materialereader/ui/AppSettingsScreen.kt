@@ -386,6 +386,7 @@ fun AppSettingsScreen(onBack: () -> Unit) {
                     },
                 )
             }
+            item { AutoBackupItem(busy) { busy = it } }
             item {
                 ListItem(
                     headlineContent = { Text("Восстановить из копии") },
@@ -736,5 +737,44 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
         LOOK, AI -> cs.tertiaryContainer
         LIBRARY, DATA -> cs.secondaryContainer
         else -> cs.primaryContainer
+    }
+}
+
+/** «Автокопия»: a folder and how often; the copies are made by themselves when the app starts. */
+@Composable
+private fun AutoBackupItem(busy: Boolean, setBusy: (Boolean) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ab = io.github.galis228.materialereader.data.AutoBackup
+    var folder by remember { mutableStateOf(with(ab) { ctx.backupFolder }) }
+    var every by remember { mutableStateOf(with(ab) { ctx.backupEvery }) }
+    var last by remember { mutableStateOf(with(ab) { ctx.lastBackup }) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        ab.setFolder(ctx, uri); folder = uri.toString(); every = with(ab) { ctx.backupEvery }
+    }
+    val folderName = remember(folder) { folder.takeIf { it.isNotEmpty() }?.let { android.net.Uri.decode(it).substringAfterLast(':').substringAfterLast('/') } }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Автокопия", style = MaterialTheme.typography.titleMedium)
+        Text(if (folderName == null) "Выбери папку — приложение само будет складывать туда копию библиотеки и хранить ${with(ab) { ctx.backupKeep }} последних."
+            else "Папка: $folderName · последняя: " + (if (last == 0L) "ещё не было" else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(last))),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Выкл", 1 to "Каждый день", 7 to "Раз в неделю").forEach { (d, label) ->
+                androidx.compose.material3.FilterChip(selected = every == d, enabled = folder.isNotEmpty() || d == 0,
+                    onClick = { with(ab) { ctx.backupEvery = d }; every = d }, label = { Text(label) })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = { pick.launch(null) }) { Text(if (folder.isEmpty()) "Выбрать папку" else "Другая папка") }
+            if (folder.isNotEmpty()) androidx.compose.material3.FilledTonalButton(enabled = !busy, onClick = {
+                setBusy(true)
+                scope.launch {
+                    val r = runCatching { ab.run(ctx) }
+                    setBusy(false); last = with(ab) { ctx.lastBackup }
+                    android.widget.Toast.makeText(ctx, r.fold({ "Копия сохранена: книг $it" }, { "Не получилось: ${it.message}" }), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }) { Text("Сделать сейчас") }
+        }
     }
 }

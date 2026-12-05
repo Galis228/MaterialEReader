@@ -135,6 +135,7 @@ fun copy(ctx: Context, text: String) {
 }
 
 fun share(ctx: Context, text: String, subject: String? = null) {
+    io.github.galis228.materialereader.data.Stats.get(ctx).bump("share")
     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text); subject?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
     }, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -156,23 +157,69 @@ fun quotesMarkdown(book: ParsedBook, highlights: List<Highlight>): String = buil
 
 data class SearchHit(val block: Int, val char: Int, val before: String, val match: String, val after: String, val chapter: String)
 
+/** Text for matching: lower case, «ё» as «е». Keeps the length, so positions found in it are positions in the original. */
+fun fold(s: CharSequence): String {
+    val a = CharArray(s.length)
+    for (i in s.indices) { val c = Character.toLowerCase(s[i]); a[i] = if (c == 'ё') 'е' else c }
+    return String(a)
+}
+
+/** [query] in [text] the way people search: no case, «ё» = «е». */
+fun foldContains(text: String, query: String) = query.isBlank() || fold(text).contains(fold(query.trim()))
+
+/** Edit distance, stopping early once it exceeds [max]. */
+fun editDistance(a: String, b: String, max: Int): Int {
+    if (kotlin.math.abs(a.length - b.length) > max) return max + 1
+    var prev = IntArray(b.length + 1) { it }
+    for (i in 1..a.length) {
+        val cur = IntArray(b.length + 1); cur[0] = i
+        var best = cur[0]
+        for (j in 1..b.length) {
+            cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            best = minOf(best, cur[j])
+        }
+        if (best > max) return max + 1
+        prev = cur
+    }
+    return prev[b.length]
+}
+
+private val searchWord = Regex("""\p{L}[\p{L}\p{Mn}'’-]*""")
+
+/**
+ * Search a book: no case, «ё» = «е». When the exact text is nowhere, a single long word is looked for with a typo or two
+ * («Раскольников» finds «Раскольникова», «расколников» finds it too).
+ */
 fun searchBook(book: ParsedBook, query: String, limit: Int = 300): List<SearchHit> {
-    val q = query.trim()
+    val q = fold(query.trim())
     if (q.length < 2) return emptyList()
+    fun hit(i: Int, text: String, at: Int, len: Int) = SearchHit(
+        i, at, text.substring((at - 50).coerceAtLeast(0), at).let { if (at > 50) "…" + it.trimStart() else it },
+        text.substring(at, at + len), text.substring(at + len, (at + len + 70).coerceAtMost(text.length)),
+        book.chapters.lastOrNull { it.startBlock <= i }?.title.orEmpty(),
+    )
     val out = ArrayList<SearchHit>()
     for ((i, b) in book.blocks.withIndex()) {
+        val t = fold(b.text)
         var from = 0
         while (out.size < limit) {
-            val at = b.text.indexOf(q, from, ignoreCase = true)
+            val at = t.indexOf(q, from)
             if (at < 0) break
-            out += SearchHit(
-                i, at, b.text.substring((at - 50).coerceAtLeast(0), at).let { if (at > 50) "…" + it.trimStart() else it },
-                b.text.substring(at, at + q.length), b.text.substring(at + q.length, (at + q.length + 70).coerceAtMost(b.text.length)),
-                book.chapters.lastOrNull { it.startBlock <= i }?.title.orEmpty(),
-            )
+            out += hit(i, b.text, at, q.length)
             from = at + q.length
         }
         if (out.size >= limit) break
+    }
+    if (out.isNotEmpty() || q.length < 5 || q.any { !it.isLetter() && it != '-' }) return out
+    // nothing exact: words close to the query, the longer the word the more typos allowed
+    val max = if (q.length >= 9) 2 else 1
+    for ((i, b) in book.blocks.withIndex()) {
+        for (m in searchWord.findAll(b.text)) {
+            val w = fold(m.value)
+            // compare with the word's start too, so endings («-ова», «-ым») don't count as typos
+            val d = minOf(editDistance(q, w, max), if (w.length > q.length) editDistance(q, w.take(q.length), max) else max + 1)
+            if (d <= max) { out += hit(i, b.text, m.range.first, m.value.length); if (out.size >= limit) return out }
+        }
     }
     return out
 }
