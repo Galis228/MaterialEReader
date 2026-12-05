@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -161,6 +162,9 @@ fun AppSettingsScreen(onBack: () -> Unit) {
     }
     /** null = the list of categories; otherwise the open category. */
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    // «Что умеет приложение»: its own full screen over the settings
+    var features by rememberSaveable { mutableStateOf(false) }
+    if (features) { FeaturesScreen { features = false }; return }
     androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -181,6 +185,7 @@ fun AppSettingsScreen(onBack: () -> Unit) {
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             when (shownPage) {
             null -> {
+                item { FeaturesEntry { features = true } }
                 items(SettingsPage.entries) { p ->
                     ListItem(
                         headlineContent = { Text(p.title, style = MaterialTheme.typography.titleMedium) },
@@ -775,6 +780,26 @@ private fun AutoBackupItem(busy: Boolean, setBusy: (Boolean) -> Unit) {
                     android.widget.Toast.makeText(ctx, r.fold({ "Копия сохранена: книг $it" }, { "Не получилось: ${it.message}" }), android.widget.Toast.LENGTH_LONG).show()
                 }
             }) { Text("Сделать сейчас") }
+        }
+    }
+}
+
+/** The way into «Что умеет приложение»: a bright card at the top of the settings. */
+@Composable
+private fun FeaturesEntry(onOpen: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.material3.Surface(onClick = onOpen, shape = RoundedCornerShape(24.dp), color = androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(cs.primaryContainer, cs.tertiaryContainer))).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = cs.onPrimary)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text("Что умеет приложение", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = cs.onPrimaryContainer)
+                Text("Все функции по разделам, с примерами и подсказкой, где найти", style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer)
+            }
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = cs.onPrimaryContainer)
         }
     }
 }
